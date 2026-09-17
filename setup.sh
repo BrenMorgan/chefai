@@ -20,7 +20,7 @@ else
   echo "   creating venv"
   python3 -m venv "$APP_DIR/venv"
 fi
-"$APP_DIR/venv/bin/pip" install -q waitress flask pillow requests beautifulsoup4 recipe-scrapers curl_cffi
+"$APP_DIR/venv/bin/pip" install -q -r "$SRC/requirements.txt"
 
 echo "==> Copying application files"
 rsync -a --delete \

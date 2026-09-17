@@ -1,0 +1,7 @@
+waitress
+flask
+pillow
+requests
+beautifulsoup4
+recipe-scrapers
+curl_cffi

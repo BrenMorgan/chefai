@@ -92,4 +92,16 @@ app.py            flask app + SQLite schema + seed data
 templates/        base, index, detail, add/edit form, shopping, manifest, sw
 static/           style.css, app.js, form.js, icons/
 setup.sh          one-shot installer for a home server (systemd user service)
+requirements.txt  python dependencies (also used by CI)
+scripts/release.sh  bump version + commit + tag + push
+tests/            smoke tests (run with pytest)
+.github/workflows/ci.yml  runs py_compile + pytest on every push
 ```
+
+## Development & versioning
+
+- Install deps: `pip install -r requirements.txt` (plus `pytest`).
+- Tests: `pytest -q` (uses a throwaway SQLite DB; auth is "test-pass").
+- Release: `bash scripts/release.sh` — bumps the version in `app.py`,
+  commits, tags `vX.Y.Z` and pushes. CI runs automatically on every push.
+- Runtime data (`recipes.db`, `uploads/`, `.env`, `.secret`) is git-ignored.
