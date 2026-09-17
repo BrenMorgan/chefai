@@ -28,6 +28,7 @@
     <nav class="nav">
       <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' }}" data-link>Recipes</a>
       <a href="{{ url_for('shopping') }}" class="{{ 'active' if request.endpoint == 'shopping' }}" data-link>Shopping</a>
+      <a href="{{ url_for('scan') }}" class="{{ 'active' if request.endpoint == 'scan' }}" data-link>Scan</a>
     </nav>
     <a class="btn btn-primary add-btn" href="{{ url_for('recipe_new') }}" data-link>+ Add</a>
     {% if auth_enabled %}

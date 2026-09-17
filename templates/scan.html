@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Scan items{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Scan trolley items</h1>
+  <p class="sub">Point the camera at a barcode, then read the shelf-price tag. Everything happens <strong>on your phone</strong> — no photo is saved or uploaded.</p>
+</section>
+
+<div class="card">
+  <div class="scan-box" id="scan-box">
+    <video id="camera" playsinline muted></video>
+    <p id="scan-status" class="scan-status">Camera is off.</p>
+  </div>
+  <canvas id="frame" hidden></canvas>
+
+  <div class="scan-actions">
+    <button class="btn btn-primary" id="start-scan">📷 Start camera</button>
+    <span id="ocr-status" class="ocr-status"></span>
+  </div>
+
+  <div class="manual-row">
+    <input id="manual-code" inputmode="numeric" placeholder="Or type a barcode…">
+    <button class="btn btn-ghost" id="manual-lookup" type="button">Look up</button>
+  </div>
+</div>
+
+<div class="card" id="prod-card" hidden>
+  <div class="prodgrid">
+    <img id="prod-img" class="prod-img" alt="" hidden>
+    <div class="prod-meta">
+      <h2 id="prod-name"></h2>
+      <p id="prod-brand" class="prod-brand"></p>
+      <p id="prod-code" class="prod-code"></p>
+    </div>
+  </div>
+
+  <div class="price-row">
+    <label class="price-label">Price ($)</label>
+    <input id="p-price" class="price-input" type="text" inputmode="decimal" placeholder="0.00">
+    <span class="qtylabel">×</span>
+    <input id="p-qty" class="qty-input" type="number" min="1" value="1" step="1">
+  </div>
+
+  <div id="price-chips" class="chips" hidden></div>
+
+  <div class="prod-actions">
+    <button class="btn btn-ghost" id="read-price" type="button">📄 Read tag price</button>
+    <button class="btn btn-primary" id="trolley-add" type="button">🛒 Add to trolley</button>
+  </div>
+</div>
+
+<div class="card" id="loose-card">
+  <h2>Loose produce / no barcode</h2>
+  <div class="manual-row">
+    <input id="loose-name" placeholder="Item (e.g. avocados)">
+    <input id="loose-price" class="price-input" type="text" inputmode="decimal" placeholder="Price ($)">
+    <button class="btn btn-primary" id="loose-add" type="button">Add</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/tesseract.min.js') }}"></script>
+<script src="{{ url_for('static', filename='scan.js') }}"></script>
+{% endblock %}

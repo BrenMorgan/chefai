@@ -443,8 +443,19 @@ def init_db():
             checked INTEGER DEFAULT 0,
             category TEXT DEFAULT 'Other',
             source_recipe_id INTEGER,
+            price REAL,
+            barcode TEXT,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (source_recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS products (
+            barcode TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            brand TEXT DEFAULT '',
+            image TEXT DEFAULT '',
+            last_price REAL,
+            created_at TEXT DEFAULT (datetime('now'))
         );
 
         CREATE INDEX IF NOT EXISTS idx_ingredients_recipe ON ingredients(recipe_id);
@@ -458,6 +469,10 @@ def init_db():
     cols = [r[1] for r in db.execute("PRAGMA table_info(shopping_items)").fetchall()]
     if "category" not in cols:
         db.execute("ALTER TABLE shopping_items ADD COLUMN category TEXT DEFAULT 'Other'")
+    if "price" not in cols:
+        db.execute("ALTER TABLE shopping_items ADD COLUMN price REAL")
+    if "barcode" not in cols:
+        db.execute("ALTER TABLE shopping_items ADD COLUMN barcode TEXT")
 
     # Migration: add photo column to recipes on existing databases.
     rcols = [r[1] for r in db.execute("PRAGMA table_info(recipes)").fetchall()]
@@ -1528,11 +1543,14 @@ def shopping_add():
     except ValueError:
         qty = 1
     unit = (data.get("unit") or "").strip()
+    price = _to_price(data.get("price"))
+    barcode = str(data.get("barcode") or "").strip() or None
     db = get_db()
     db.execute(
-        """INSERT INTO shopping_items (name, qty, unit, checked, category, source_recipe_id)
-           VALUES (?, ?, ?, 0, ?, NULL)""",
-        (name, qty, unit, infer_category(name)),
+        """INSERT INTO shopping_items
+           (name, qty, unit, checked, category, source_recipe_id, price, barcode)
+           VALUES (?, ?, ?, 0, ?, NULL, ?, ?)""",
+        (name, qty, unit, infer_category(name), price, barcode),
     )
     db.commit()
     return jsonify({"ok": True})
@@ -1554,9 +1572,95 @@ def shopping_clear_all():
     return jsonify({"ok": True})
 
 
+@app.route("/scan")
+def scan():
+    return render_template("scan.html")
+
+
 @app.route("/shopping")
 def shopping():
     return render_template("shopping.html")
+
+
+def _to_price(v):
+    if v is None:
+        return None
+    try:
+        p = float(str(v).replace("$", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return round(p, 2) if p >= 0 else None
+
+
+def _lookup_off(barcode):
+    try:
+        r = requests.get(
+            f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json",
+            timeout=8,
+            headers={
+                "User-Agent": "Chefai/1.0 (https://github.com/BrenMorgan/chefai)"
+            },
+        )
+        r.raise_for_status()
+    except Exception:
+        return None
+    p = (r.json() or {}).get("product") or {}
+    if not p:
+        return None
+    name = (p.get("product_name") or p.get("generic_name") or "").strip()
+    if not name:
+        return None
+    return {
+        "name": name,
+        "brand": ((p.get("brands") or "").split(",")[0]).strip(),
+        "image": p.get("image_front_small_url") or p.get("image_url") or "",
+    }
+
+
+@app.route("/api/scan/<barcode>")
+def api_scan(barcode):
+    db = get_db()
+    row = db.execute("SELECT * FROM products WHERE barcode = ?", (barcode,)).fetchone()
+    if row:
+        return jsonify(
+            {
+                "ok": True,
+                "cached": True,
+                "barcode": barcode,
+                "name": row["name"],
+                "brand": row["brand"] or "",
+                "image": row["image"] or "",
+                "last_price": row["last_price"],
+            }
+        )
+    info = _lookup_off(barcode)
+    if info:
+        db.execute(
+            "INSERT OR IGNORE INTO products (barcode, name, brand, image) VALUES (?, ?, ?, ?)",
+            (barcode, info["name"], info["brand"], info["image"]),
+        )
+        db.commit()
+        return jsonify({"ok": True, "cached": False, "barcode": barcode,
+                        "last_price": None, **info})
+    return jsonify({"ok": False, "error": "Product not found", "barcode": barcode})
+
+
+@app.route("/api/scan/remember", methods=["POST"])
+def scan_remember():
+    data = request.get_json(silent=True) or request.form
+    barcode = str(data.get("barcode") or "").strip()
+    price = _to_price(data.get("price"))
+    if not barcode or price is None:
+        return jsonify({"ok": False, "error": "barcode and a positive price are required"}), 400
+    db = get_db()
+    cur = db.execute("UPDATE products SET last_price = ? WHERE barcode = ?", (price, barcode))
+    if cur.rowcount == 0:
+        db.execute(
+            "INSERT OR IGNORE INTO products (barcode, name, last_price) VALUES (?, ?, ?)",
+            (barcode, (data.get("name") or "").strip() or f"Item {barcode}", price),
+        )
+    db.commit()
+    return jsonify({"ok": True, "last_price": price})
 
 
 @app.route("/manifest.webmanifest")
@@ -1588,7 +1692,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.11.0", "categories": fetch_categories(),
+    return {"app_version": "1.12.0", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

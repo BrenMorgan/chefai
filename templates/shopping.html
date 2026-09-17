@@ -14,6 +14,7 @@
     <input id="new-unit" placeholder="Unit (g, ml…)">
     <button class="btn btn-primary" type="submit">Add</button>
   </form>
+  <a class="btn btn-scan" href="{{ url_for('scan') }}" data-link>📷 Scan items</a>
 </div>
 
 <div class="viewbar">
@@ -27,6 +28,7 @@
 
 <div class="list-toolbar">
   <span id="item-count" class="count"></span>
+  <span id="list-total" class="total" hidden></span>
   <div class="btn-group" id="shop-actions">
     <button class="btn btn-ghost btn-sm" type="button" data-print>🖨 Print</button>
     <button class="btn btn-ghost btn-sm" id="clear-checked">Clear checked</button>

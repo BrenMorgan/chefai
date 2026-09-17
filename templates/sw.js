@@ -1,5 +1,5 @@
-const CACHE = 'recipe-box-v9';
-const CORE = ['/static/style.css', '/static/app.js'];
+const CACHE = 'recipe-box-v10';
+const CORE = ['/static/style.css', '/static/app.js', '/static/scan.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

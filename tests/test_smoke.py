@@ -55,3 +55,41 @@ def test_parse_and_metric():
     assert appmod.infer_category("chicken stock") == "Pantry"
     assert appmod.infer_category("bacon") == "Deli & Chilled"
     assert appmod.infer_category("salmon fillet") == "Seafood"
+
+
+def test_scan_flow(client, monkeypatch):
+    login(client)
+
+    def fake_lookup(barcode):
+        return {"name": "Coca-Cola", "brand": "Coca-Cola",
+                "image": "https://img/openfoodfacts.org/img.png",
+                "label": "Coca-Cola", "marker": "id"}
+
+    monkeypatch.setattr(appmod, "_lookup_off", fake_lookup)
+
+    r = client.get("/api/scan/5449000215961")
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["ok"] is True and d["name"] == "Coca-Cola"
+    assert d["last_price"] is None
+
+    r = client.post("/api/scan/remember", json={"barcode": "5449000215961", "price": 3.5})
+    assert r.get_json()["ok"] is True
+
+    d = client.get("/api/scan/5449000215961").get_json()
+    assert d["cached"] is True and d["last_price"] == 3.5
+
+    r = client.post("/api/shopping/add",
+                    json={"name": "Coca-Cola", "qty": 1, "unit": "l",
+                          "price": 3.5, "barcode": "5449000215961"})
+    assert r.get_json()["ok"] is True
+    items = client.get("/api/shopping").get_json()
+    cola = [i for i in items if i["barcode"] == "5449000215961"]
+    assert cola and cola[0]["price"] == 3.5
+
+
+def test_scan_unknown_barcode(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(appmod, "_lookup_off", lambda bc: None)
+    r = client.get("/api/scan/0000000000000")
+    assert r.get_json()["ok"] is False

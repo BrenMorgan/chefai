@@ -27,6 +27,20 @@ function post(url, data) {
   return fetch(url, opts).then((r) => r.json());
 }
 
+const nzd = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' });
+
+function money(v) {
+  return nzd.format(v);
+}
+
+function sumPrice(parts) {
+  let total = 0, any = false;
+  (parts || []).forEach((p) => {
+    if (p.price != null) { total += p.price * (p.qty || 1); any = true; }
+  });
+  return any ? Math.round(total * 100) / 100 : null;
+}
+
 /* Add a recipe's ingredients to the shopping list */
 function addRecipeToShopping(id, title) {
   const btn = document.querySelector(`[data-recipe="${id}"]`);
@@ -239,6 +253,13 @@ if (document.getElementById('shop-list')) {
     }
     nm.appendChild(el('small', 'src', `from ${[...g.seen].filter(Boolean).join(', ') || 'your list'}`));
 
+    const rowPrice = sumPrice(g.parts);
+    if (rowPrice !== null) {
+      const pr = el('span', 'price', money(rowPrice));
+      pr.title = 'Estimated trolley value (from scanned prices)';
+      nm.appendChild(pr);
+    }
+
     const expand = el('button', 'expand', '⌄');
     expand.title = 'Show breakdown';
     const detail = el('div', 'breakdown');
@@ -284,6 +305,13 @@ if (document.getElementById('shop-list')) {
         const pending = new Set();
         items.forEach((i) => { if (!i.checked) pending.add(norm(i.name)); });
         countEl.textContent = groups.length ? `${pending.size} to get · ${groups.length} item${groups.length === 1 ? '' : 's merged'}` : '';
+
+        const total = sumPrice(items);
+        const totalEl = document.getElementById('list-total');
+        if (totalEl && total !== null) {
+          totalEl.hidden = false;
+          totalEl.textContent = `≈ ${money(total)} in trolley`;
+        }
 
         listEl.innerHTML = '';
         if (!items.length) {
