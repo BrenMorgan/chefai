@@ -2,13 +2,13 @@
    barcodes via BarcodeDetector, price text via Tesseract.js WASM.
    No image or price-tag photo ever leaves the phone. */
 
-const nzd = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' });
-const money = (v) => nzd.format(v);
+const scanNzd = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' });
+const scanMoney = (v) => scanNzd.format(v);
 
 const $ = (id) => document.getElementById(id);
 const video = $('camera'), frame = $('frame'), statusEl = $('scan-status');
 const startBtn = $('start-scan'), ocrStatus = $('ocr-status');
-const card = $('prod-card'), prodImg = $('prod-img'), prodName = $('prod-name'),
+const prodCard = $('prod-card'), prodImg = $('prod-img'), prodName = $('prod-name'),
       prodBrand = $('prod-brand'), prodCode = $('prod-code');
 const priceInput = $('p-price'), qtyInput = $('p-qty'), chipsEl = $('price-chips');
 const readPriceBtn = $('read-price'), trolleyAdd = $('trolley-add');
@@ -51,17 +51,17 @@ async function startCamera() {
 
 function tick() {
   if (!video.srcObject) return;
-  if (detector && !card.hidden) ; /* paused while confirming an item */
+  if (detector && !prodCard.hidden) ; /* paused while confirming an item */
   if (detector) detectLoop();
   requestAnimationFrame(tick);
 }
 
 let frameNo = 0;
 async function detectLoop() {
-  if (ocrBusy || !card.hidden || ++frameNo % 3 !== 0) return;
+  if (ocrBusy || !prodCard.hidden || ++frameNo % 3 !== 0) return;
   try {
     const barcodes = await detector.detect(video);
-    if (ocrBusy || !card.hidden) return;
+    if (ocrBusy || !prodCard.hidden) return;
     for (const b of barcodes) {
       const code = String(b.rawValue).trim();
       if (/^[0-9]{8,14}$/.test(code) && code !== lastCode) {
@@ -93,7 +93,7 @@ function showProduct(d) {
   current.name = d.name || '';
   current.brand = d.brand || '';
   current.image = d.image || '';
-  card.hidden = false;
+  prodCard.hidden = false;
   prodName.textContent = d.name || `Item ${d.barcode}`;
   prodBrand.textContent = d.brand || '';
   prodCode.textContent = d.barcode + (d.cached ? ' · known' : ' · new');
@@ -164,7 +164,7 @@ async function readPrice() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'chip';
-    b.textContent = money(c.value);
+    b.textContent = scanMoney(c.value);
     b.addEventListener('click', () => { priceInput.value = c.value.toFixed(2); });
     chipsEl.appendChild(b);
   });
@@ -239,7 +239,7 @@ trolleyAdd.addEventListener('click', async () => {
     current.added += 1;
     toast(`+${qty} ${current.name || current.barcode} in trolley`);
     buzz(160);
-    card.hidden = true;
+    prodCard.hidden = true;
     lastCode = null;
     priceInput.value = ''; chipsEl.hidden = true; chipsEl.innerHTML = '';
     setStatus('Scanning… hold the next barcode in the frame.');

@@ -511,7 +511,7 @@ textarea { resize: vertical; min-height: 140px; }
 
   .topbar, .crumbs, .hero, .addform, .viewbar, .list-toolbar, .detail-actions,
   .js-back, .toast, #toast, .badge, .expand, .del, .seg, .hint, .searchbar,
-  .chips, #sort, .import-bar, .loader, .btn, .seg-btn { display: none !important; }
+  .chips, #sort, .import-bar, .loader, .btn, .seg-btn, .scanrow, .sheet { display: none !important; }
 
   .wrap { max-width: none; margin: 0; padding: 0; }
 
@@ -647,6 +647,7 @@ textarea { resize: vertical; min-height: 140px; }
 .price-input, .qty-input { max-width: 110px; }
 .price-input { font-size: 1.1rem; font-weight: 700; color: #ffcf9e; }
 .qty-input { max-width: 70px; }
+.chips[hidden] { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
 .chip { border: 1px solid #5c4630; background: rgba(233,100,58,.12); color: #ffcf9e; padding: 7px 12px; border-radius: 999px; font-weight: 700; font-size: .95rem; }
 .chip:active { background: rgba(233,100,58,.35); }
@@ -656,3 +657,71 @@ textarea { resize: vertical; min-height: 140px; }
 @media print {
   .price, .total { display: none !important; }
 }
+
+/* ============ Scan-to-tick-off sheet (shopping) ============ */
+.sheet[hidden] { display: none; }
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, .62);
+}
+.sheet-panel {
+  width: 100%;
+  max-width: 560px;
+  max-height: 94dvh;
+  overflow-y: auto;
+  background: var(--card);
+  border-radius: 20px 20px 0 0;
+  padding: 16px;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, .5);
+}
+.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.sheet-head h3 { margin: 0; font-size: 1.1rem; }
+.sheet-sub { margin: 2px 0 0; color: var(--text-dim); overflow-wrap: anywhere; }
+.sheet-x {
+  border: 0;
+  background: var(--card-2);
+  color: var(--text);
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.sheet-x:hover { color: var(--accent); }
+.scan-pane { margin-top: 12px; overflow: hidden; padding: 0; }
+.scan-pane video {
+  width: 100%;
+  display: block;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #000;
+  max-height: 34dvh;
+}
+.scan-result { margin-top: 12px; }
+.scan-prod { display: flex; gap: 10px; align-items: center; padding: 12px; }
+.scan-prod-img { width: 44px; height: 44px; flex: 0 0 auto; object-fit: contain; border-radius: 8px; background: #fff; padding: 3px; }
+.scan-prod-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.scan-prod-meta strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scan-prod-code { color: var(--text-dim); font-size: .82rem; letter-spacing: .4px; }
+.scan-tag { flex: 0 0 auto; font-size: .78rem; padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
+.scan-tag.ok { background: rgba(87, 178, 110, .16); color: #7ed491; }
+.scan-tag.warn { background: rgba(233, 100, 58, .16); color: #ffb08a; }
+.scan-prod-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.inv-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 1.05rem;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.inv-btn:hover { background: var(--card-2); color: var(--accent); }
+.mrow.checked .scanrow { color: var(--text-dim); opacity: .7; }

@@ -1,5 +1,7 @@
 import os
+import re
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -45,6 +47,21 @@ def test_shopping_flow(client):
     assert milk and milk[0]["category"] == "Dairy & Eggs"
     r = client.post("/api/shopping/delete", json={"ids": [milk[0]["id"]]})
     assert r.get_json()["ok"] is True
+
+
+def test_shopping_check_state(client):
+    login(client)
+    client.post("/api/shopping/add", json={"name": "spaghetti", "qty": 1})
+    items = client.get("/api/shopping").get_json()
+    sid = [i for i in items if i["name"] == "spaghetti"][0]["id"]
+    r = client.post("/api/shopping/toggle", json={"ids": [sid], "checked": True})
+    assert r.get_json()["ok"] is True
+    items = client.get("/api/shopping").get_json()
+    assert [i for i in items if i["id"] == sid][0]["checked"] == 1
+    r = client.post("/api/shopping/toggle", json={"ids": [sid], "checked": False})
+    assert r.get_json()["ok"] is True
+    items = client.get("/api/shopping").get_json()
+    assert [i for i in items if i["id"] == sid][0]["checked"] == 0
 
 
 def test_parse_and_metric():
@@ -93,3 +110,29 @@ def test_scan_unknown_barcode(client, monkeypatch):
     monkeypatch.setattr(appmod, "_lookup_off", lambda bc: None)
     r = client.get("/api/scan/0000000000000")
     assert r.get_json()["ok"] is False
+
+
+def _global_names(src):
+    names = set()
+    for line in src.splitlines():
+        m = re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line)
+        if m:
+            names.add(m.group(1))
+            continue
+        # sloppy-mode Annex B: named `function`/`var` inside a top-level block
+        # still hoists to the global scope (e.g. `function card` in app.js)
+        m = re.match(r"\s+(?:function|var)\s+([A-Za-z_$][\w$]*)\b", line)
+        if m:
+            names.add(m.group(1))
+    return names
+
+
+def test_js_global_name_collisions():
+    root = Path(__file__).resolve().parent.parent
+    app_names = _global_names((root / "static" / "app.js").read_text())
+    scan_names = _global_names((root / "static" / "scan.js").read_text())
+    # `const`/`let` re-declaring an app.js global is a fatal SyntaxError on the
+    # /scan page (app.js + scan.js both load there); `toast` is a benign
+    # function-over-function redeclaration.
+    fatal = sorted(scan_names & app_names - {"toast"})
+    assert not fatal, f"scan.js redeclares app.js globals: {fatal}"

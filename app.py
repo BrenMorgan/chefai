@@ -1514,10 +1514,17 @@ def shopping_toggle():
     data = request.get_json(silent=True) or request.form
     ids = _ids_from_request(data)
     db = get_db()
-    db.executemany(
-        "UPDATE shopping_items SET checked = 1 - checked WHERE id = ?",
-        [(i,) for i in ids],
-    )
+    if "checked" in data:
+        state = 1 if data.get("checked") else 0
+        db.executemany(
+            "UPDATE shopping_items SET checked = ? WHERE id = ?",
+            [(state, i) for i in ids],
+        )
+    else:
+        db.executemany(
+            "UPDATE shopping_items SET checked = 1 - checked WHERE id = ?",
+            [(i,) for i in ids],
+        )
     db.commit()
     return jsonify({"ok": True, "toggled": len(ids)})
 
@@ -1692,7 +1699,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.12.0", "categories": fetch_categories(),
+    return {"app_version": "1.13.0", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

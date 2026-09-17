@@ -260,6 +260,14 @@ if (document.getElementById('shop-list')) {
       nm.appendChild(pr);
     }
 
+    const scanBn = el('button', 'inv-btn scanrow', g.allChecked ? '↻' : '📷');
+    scanBn.title = g.allChecked ? 'Rescan (undo and scan again)' : 'Scan to tick off';
+    scanBn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (g.allChecked) post('/api/shopping/toggle', { ids: g.ids, checked: false }).catch(() => {});
+      openScan(g);
+    });
+
     const expand = el('button', 'expand', '⌄');
     expand.title = 'Show breakdown';
     const detail = el('div', 'breakdown');
@@ -269,7 +277,7 @@ if (document.getElementById('shop-list')) {
       detail.appendChild(row);
     });
     li.addEventListener('click', (e) => {
-      if (e.target.closest('.del, .expand, input')) return;
+      if (e.target.closest('.del, .expand, .scanrow, input')) return;
       cb.click();
     });
 
@@ -291,6 +299,7 @@ if (document.getElementById('shop-list')) {
     li.appendChild(cb);
     li.appendChild(qty);
     li.appendChild(nm);
+    li.appendChild(scanBn);
     li.appendChild(expand);
     li.appendChild(del);
     li.appendChild(detail);
@@ -361,6 +370,161 @@ if (document.getElementById('shop-list')) {
     if (!confirm('Clear the whole shopping list?')) return;
     post('/api/shopping/clear-all').then(load).catch(() => toast('Failed'));
   });
+
+  /* ================= Scan-to-tick-off ================= */
+
+  const scanSheet = document.getElementById('scan-sheet');
+  if (scanSheet) {
+    const scanV = document.getElementById('scan-video'),
+          scanMsg = document.getElementById('scan-msg'),
+          scanTitle = document.getElementById('scan-title'),
+          scanSub = document.getElementById('scan-sub'),
+          scanResult = document.getElementById('scan-result'),
+          scanProdImg = document.getElementById('scan-prod-img'),
+          scanProdName = document.getElementById('scan-prod-name'),
+          scanProdCode = document.getElementById('scan-prod-code'),
+          scanMatch = document.getElementById('scan-match'),
+          scanDone = document.getElementById('scan-done'),
+          scanAgain = document.getElementById('scan-again'),
+          scanCancel = document.getElementById('scan-cancel'),
+          scanClose = document.getElementById('scan-close'),
+          scanCode = document.getElementById('scan-code'),
+          scanCodeGo = document.getElementById('scan-code-go');
+
+    const STOPWORDS = new Set(['a', 'an', 'the', 'and', 'or', 'for', 'with', 'plus', 'no', 'new', 'of']);
+    const toks = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ')
+      .filter((t) => t.length > 1 && !STOPWORDS.has(t));
+    const nameMatches = (itemName, prodName) => {
+      const a = toks(itemName), b = toks(prodName);
+      if (!a.length || !b.length) return false;
+      return a.some((t) => b.includes(t));
+    };
+
+    let scanStream = null, scanDet = null, scanRaf = 0, scanBusy = false, scanFrame = 0, scanLast = null;
+    let scanTarget = null;
+
+    const scanSetMsg = (m) => { scanMsg.textContent = m; };
+    const scanStopCam = () => {
+      if (scanRaf) { cancelAnimationFrame(scanRaf); scanRaf = 0; }
+      if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; }
+      scanV.srcObject = null;
+    };
+    const scanReset = () => {
+      scanResult.hidden = true;
+      scanProdImg.hidden = true;
+      scanLast = null;
+      scanCode.value = '';
+    };
+
+    async function startScanCam() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        scanSetMsg('No camera here — type the barcode below.');
+        return;
+      }
+      try {
+        if (!scanStream) scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      } catch (e) {
+        scanSetMsg('Camera unavailable — needs HTTPS.');
+        return;
+      }
+      scanV.srcObject = scanStream;
+      await scanV.play().catch(() => {});
+      if ('BarcodeDetector' in window) {
+        try {
+          scanDet = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128', 'code_39', 'upc_e'] });
+        } catch (e) { scanDet = null; }
+      }
+      scanSetMsg(`Scanning for ${scanTarget.name}…`);
+      scanRaf = requestAnimationFrame(scanLoop);
+    }
+
+    async function scanLoop() {
+      scanRaf = 0;
+      if (scanSheet.hidden) return;
+      if (scanBusy || !scanResult.hidden || !scanDet || ++scanFrame % 3 !== 0) { scanRaf = requestAnimationFrame(scanLoop); return; }
+      try {
+        const codes = await scanDet.detect(scanV);
+        if (scanSheet.hidden || scanBusy || !scanResult.hidden) return;
+        for (const b of codes) {
+          const c = String(b.rawValue).trim();
+          if (/^[0-9]{8,14}$/.test(c) && c !== scanLast) { scanLast = c; scanLookup(c); break; }
+        }
+      } catch (e) { /* transient frame error */ }
+      scanRaf = requestAnimationFrame(scanLoop);
+    }
+
+    async function scanLookup(code) {
+      scanBusy = true;
+      scanSetMsg('Checking barcode…');
+      try {
+        const r = await fetch(`/api/scan/${encodeURIComponent(code)}`);
+        const d = await r.json();
+        const known = !!(d && d.ok && d.name);
+        scanProdName.textContent = known ? d.name : 'Product not on file';
+        scanProdCode.textContent = code;
+        if (d && d.image) { scanProdImg.src = d.image; scanProdImg.hidden = false; }
+        else scanProdImg.hidden = true;
+        if (known && nameMatches(scanTarget.name, d.name)) {
+          scanMatch.textContent = '✓ looks like ' + scanTarget.name;
+          scanMatch.className = 'scan-tag ok';
+        } else if (known) {
+          scanMatch.textContent = '⚠ different product — double-check';
+          scanMatch.className = 'scan-tag warn';
+        } else {
+          scanMatch.textContent = '⚠ not in product DB';
+          scanMatch.className = 'scan-tag warn';
+        }
+        scanResult.hidden = false;
+        try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+      } catch (e) {
+        scanSetMsg('Could not check that barcode — try again.');
+      } finally {
+        scanBusy = false;
+      }
+    }
+
+    function openScan(g) {
+      scanTarget = { ids: g.ids, name: g.display };
+      scanTitle.textContent = 'Scan to tick off';
+      scanSub.textContent = g.display;
+      scanReset();
+      scanSheet.hidden = false;
+      startScanCam();
+    }
+
+    function closeScan() {
+      scanStopCam();
+      scanTarget = null;
+      scanSheet.hidden = true;
+    }
+
+    scanDone.addEventListener('click', async () => {
+      const t = scanTarget;
+      if (!t) return;
+      try {
+        await post('/api/shopping/toggle', { ids: t.ids, checked: true });
+        toast(`Got ${t.name} ✓`);
+        try { navigator.vibrate && navigator.vibrate(120); } catch (e) {}
+      } catch (e) {
+        toast('Could not save.');
+        return;
+      }
+      closeScan();
+      load();
+    });
+
+    scanAgain.addEventListener('click', () => { scanReset(); scanSetMsg(`Scanning for ${scanTarget.name}…`); });
+    scanCancel.addEventListener('click', closeScan);
+    scanClose.addEventListener('click', closeScan);
+    scanSheet.addEventListener('click', (e) => { if (e.target === scanSheet) closeScan(); });
+
+    scanCodeGo.addEventListener('click', () => {
+      const c = scanCode.value.trim();
+      if (/^[0-9]{8,14}$/.test(c)) scanLookup(c);
+      else scanSetMsg('A barcode is 8–14 digits.');
+    });
+    scanCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') scanCodeGo.click(); });
+  }
 
   load();
 }
