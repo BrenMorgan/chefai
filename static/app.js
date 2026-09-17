@@ -1,0 +1,358 @@
+/* Shared helpers */
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+let toastTimer = null;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) {
+    t = el('div', 'toast');
+    t.id = 'toast';
+    document.body.appendChild(t);
+  }
+  t.textContent = msg;
+  requestAnimationFrame(() => t.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+function post(url, data) {
+  const opts = data
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+    : { method: 'POST' };
+  return fetch(url, opts).then((r) => r.json());
+}
+
+/* Add a recipe's ingredients to the shopping list */
+function addRecipeToShopping(id, title) {
+  const btn = document.querySelector(`[data-recipe="${id}"]`);
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  post(`/recipe/${id}/ingredients`)
+    .then((res) => {
+      toast(`Added ingredients from “${title || 'recipe'}”`);
+    })
+    .catch(() => toast('Failed to add. Is the server online?'))
+    .finally(() => { if (btn) btn.disabled = false; });
+}
+
+/* ================= Recipe list (index) ================= */
+if (document.getElementById('recipes')) {
+  const state = { q: '', cat: '', sort: 'name' };
+  const cardsEl = document.getElementById('recipes');
+  const countEl = document.getElementById('count');
+  const chipsEl = document.getElementById('chips');
+  const searchEl = document.getElementById('search');
+  const sortEl = document.getElementById('sort');
+  const cats = window.INIT_CATEGORIES || [];
+
+  cats.forEach((c) => {
+    const b = el('button', `chip${state.cat === c.name ? ' on' : ''}`, `${c.emoji} ${c.name}`);
+    b.addEventListener('click', () => {
+      state.cat = state.cat === c.name ? '' : c.name;
+      chipsEl.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
+      if (state.cat) b.classList.add('on');
+      load();
+    });
+    chipsEl.appendChild(b);
+  });
+
+  let deb;
+  searchEl.addEventListener('input', () => {
+    clearTimeout(deb);
+    deb = setTimeout(() => { state.q = searchEl.value.trim(); load(); }, 180);
+  });
+  sortEl.addEventListener('change', () => { state.sort = sortEl.value; load(); });
+
+  const timeFmt = (p, c) => {
+    const t = (p || 0) + (c || 0);
+    return t
+      ? t >= 60 ? `${Math.floor(t / 60)}h ${t % 60 ? t % 60 + 'm' : ''}` : `${t}m`
+      : '—';
+  };
+
+  function card(r) {
+    const a = el('a', 'card rcard');
+    a.href = `/recipe/${r.id}`;
+    if (r.image) {
+      const box = el('div', 'rcard-img');
+      const im = document.createElement('img');
+      im.src = `/uploads/${r.image}`;
+      im.alt = r.title;
+      im.loading = 'lazy';
+      box.appendChild(im);
+      a.appendChild(box);
+    }
+    const badge = el('button', 'badge', '🛒');
+    badge.title = 'Add ingredients to shopping list';
+    badge.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      addRecipeToShopping(r.id, r.title);
+    });
+    const title = el('h2', null, r.title);
+    const cat = el('div', 'meta');
+    cat.appendChild(el('span', 'chip chip-tag', `${r.category_emoji || '🍽️'} ${r.category_name}`));
+    const metaRow = el('div', 'meta');
+    metaRow.appendChild(el('span', null, `🛍 ${r.ingredient_count} ingredients`));
+    metaRow.appendChild(el('span', null, `⏱ ${timeFmt(r.prep_time, r.cook_time)}`));
+    a.appendChild(badge);
+    a.appendChild(title);
+    a.appendChild(cat);
+    a.appendChild(metaRow);
+    return a;
+  }
+
+  function load() {
+    const params = new URLSearchParams();
+    if (state.q) params.set('q', state.q);
+    if (state.cat) params.set('cat', state.cat);
+    params.set('sort', state.sort);
+    cardsEl.innerHTML = '';
+    cardsEl.appendChild(el('div', 'loader', 'Loading…'));
+    fetch(`/api/recipes?${params}`)
+      .then((r) => r.json())
+      .then((rows) => {
+        cardsEl.innerHTML = '';
+        countEl.textContent = rows.length === 1 ? '1 recipe' : `${rows.length} recipes`;
+        if (!rows.length) {
+          cardsEl.appendChild(el('div', 'card empty', state.q || state.cat
+            ? `No recipes match ${state.q ? '“' + state.q + '”' : state.cat}.`
+            : 'No recipes yet — add your first!'));
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        rows.forEach((r) => frag.appendChild(card(r)));
+        cardsEl.appendChild(frag);
+      })
+      .catch(() => {
+        cardsEl.innerHTML = '';
+        cardsEl.appendChild(el('div', 'card empty', 'Could not reach the server.'));
+      });
+  }
+
+  if (chipsEl.dataset.default) { state.cat = chipsEl.dataset.default; }
+  load();
+}
+
+/* ================= Shopping list ================= */
+if (document.getElementById('shop-list')) {
+  const listEl = document.getElementById('shop-list');
+  const countEl = document.getElementById('item-count');
+  let view = 'category';
+
+  const CAT_EMOJI = {
+    'Produce': '🧅', 'Bakery': '🌾', 'Meat & Poultry': '🥩', 'Seafood': '🐟',
+    'Deli & Chilled': '🥓', 'Dairy & Eggs': '🥛', 'Frozen': '❄️',
+    'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴', 'Other': '🧂',
+  };
+  const CAT_ORDER = ['Produce', 'Bakery', 'Meat & Poultry', 'Seafood', 'Deli & Chilled',
+                     'Dairy & Eggs', 'Frozen', 'Pantry', 'Drinks', 'Household', 'Other'];
+
+  const fmtQty = (q) => (Number.isInteger(q) ? `${q}` : `${Math.round(q * 100) / 100}`);
+  const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
+
+  /* Merge rows that refer to the same ingredient and add their amounts. */
+  function merge(items, mode) {
+    const groups = new Map();
+    for (const it of items) {
+      const group =
+        mode === 'category' ? (CAT_EMOJI[it.category] ? it.category : 'Other')
+        : mode === 'recipe' ? (it.from_recipe || 'Other / manual')
+        : 'All';
+      const key = `${group}|${norm(it.name)}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          name: it.name,
+          display: it.name.charAt(0).toUpperCase() + it.name.slice(1),
+          group,
+          parts: [], ids: [], seen: new Set(),
+          someChecked: false, allChecked: true,
+        });
+      }
+      const g = groups.get(key);
+      g.parts.push(it);
+      g.ids.push(it.id);
+      g.seen.add(it.from_recipe || null);
+      g.someChecked = g.someChecked || !!it.checked;
+      g.allChecked = g.allChecked && !!it.checked;
+    }
+    for (const g of groups.values()) {
+      const byUnit = new Map();
+      for (const p of g.parts) {
+        const u = p.unit || '';
+        byUnit.set(u, (byUnit.get(u) || 0) + p.qty);
+      }
+      g.amounts = [...byUnit.entries()]
+        .sort((a, b) => (a[0] || 'zz').localeCompare(b[0] || 'zz'))
+        .map(([u, q]) => `${fmtQty(q)}${u ? ' ' + u : ''}`);
+      g.total = g.amounts.join(' + ');
+      if (g.ids.length > 1 && new Set(g.parts.map((p) => p.source_recipe_id)).size === 1) {
+        g.repeated = true;
+      }
+    }
+    return [...groups.values()];
+  }
+
+  function groupRows(rows) {
+    const order = view === 'recipe' ? [] : CAT_ORDER.filter((c) => rows.some((r) => r.group === c));
+    order.push(...rows.filter((r) => !order.includes(r.group)).map((r) => r.group));
+    return order
+      .map((cat) => ({
+        cat,
+        emoji: view === 'recipe'
+          ? (rows.find((r) => r.group === cat && CAT_EMOJI[r.category])?.category
+              ? CAT_EMOJI[rows.find((r) => r.group === cat)?.category] || '🍽️'
+              : '🍽️')
+          : (CAT_EMOJI[cat] || '🍽️'),
+        rows: rows.filter((r) => r.group === cat),
+      }))
+      .filter((g) => g.rows.length);
+  }
+
+  function rowItem(g) {
+    const li = el('li', 'mrow');
+    if (g.allChecked) li.classList.add('checked');
+    const cb = el('input', null);
+    cb.type = 'checkbox';
+    cb.checked = g.allChecked;
+    cb.indeterminate = g.someChecked && !g.allChecked;
+    cb.addEventListener('change', () => {
+      const nowChecked = cb.checked;
+      li.classList.toggle('checked', nowChecked);
+      post('/api/shopping/toggle', { ids: g.ids })
+        .then(load)
+        .catch(() => { cb.checked = !nowChecked; li.classList.toggle('checked', !nowChecked); toast('Offline — change not saved'); });
+    });
+    cb.addEventListener('click', (e) => e.stopPropagation());
+
+    const qty = el('span', 'qty', g.total);
+    const nm = el('span', 'nm', g.display);
+    if (g.ids.length > 1) {
+      const t = el('span', 'merge-tag');
+      t.textContent = `${g.ids.length}×${g.repeated ? '' : ' merged'}`;
+      nm.appendChild(t);
+    }
+    nm.appendChild(el('small', 'src', `from ${[...g.seen].filter(Boolean).join(', ') || 'your list'}`));
+
+    const expand = el('button', 'expand', '⌄');
+    expand.title = 'Show breakdown';
+    const detail = el('div', 'breakdown');
+    g.parts.forEach((p) => {
+      const row = el('div', 'brow', `${fmtQty(p.qty)}${p.unit ? ' ' + p.unit : ''}  ${p.name}  ·  ${p.from_recipe || 'manual'}`);
+      if (p.checked) row.classList.add('brow-done');
+      detail.appendChild(row);
+    });
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('.del, .expand, input')) return;
+      cb.click();
+    });
+
+    const del = el('button', 'del', '✕');
+    del.title = 'Remove';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      li.style.opacity = '.4';
+      post('/api/shopping/delete', { ids: g.ids })
+        .then(load)
+        .catch(() => { li.style.opacity = '1'; toast('Failed to remove'); });
+    });
+
+    expand.addEventListener('click', (e) => {
+      e.stopPropagation();
+      li.classList.toggle('open');
+    });
+
+    li.appendChild(cb);
+    li.appendChild(qty);
+    li.appendChild(nm);
+    li.appendChild(expand);
+    li.appendChild(del);
+    li.appendChild(detail);
+    return li;
+  }
+
+  function load() {
+    fetch('/api/shopping')
+      .then((r) => r.json())
+      .then((items) => {
+        const groups = merge(items, view);
+        const pending = new Set();
+        items.forEach((i) => { if (!i.checked) pending.add(norm(i.name)); });
+        countEl.textContent = groups.length ? `${pending.size} to get · ${groups.length} item${groups.length === 1 ? '' : 's merged'}` : '';
+
+        listEl.innerHTML = '';
+        if (!items.length) {
+          const e = el('li', 'empty', 'Shopping list is empty. Open a recipe and hit “Add all to shopping list”.');
+          e.colSpan = 4;
+          listEl.appendChild(e);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        groupRows(groups).forEach((g) => {
+          const head = el('li', 'group-head');
+          head.appendChild(el('span', null, `${g.emoji} ${g.cat}`));
+          head.appendChild(el('small', null, `${g.rows.length}`));
+          frag.appendChild(head);
+          g.rows.forEach((r) => frag.appendChild(rowItem(r)));
+        });
+        listEl.appendChild(frag);
+      })
+      .catch(() => {
+        listEl.innerHTML = '';
+        listEl.appendChild(el('li', 'empty', 'Could not reach the server.'));
+      });
+  }
+
+  document.querySelectorAll('.seg-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      view = b.dataset.view;
+      document.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('on', x === b));
+      load();
+    });
+  });
+
+  document.getElementById('add-item-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('new-name');
+    const qty = document.getElementById('new-qty');
+    const unit = document.getElementById('new-unit');
+    post('/api/shopping/add', { name: name.value.trim(), qty: qty.value, unit: unit.value.trim() })
+      .then(() => { name.value = ''; qty.value = ''; unit.value = ''; name.focus(); load(); })
+      .catch(() => toast('Failed to add item'));
+  });
+
+  document.getElementById('clear-checked').addEventListener('click', () => {
+    post('/api/shopping/clear-checked').then(load).catch(() => toast('Failed'));
+  });
+  document.getElementById('clear-all').addEventListener('click', () => {
+    if (!confirm('Clear the whole shopping list?')) return;
+    post('/api/shopping/clear-all').then(load).catch(() => toast('Failed'));
+  });
+
+  load();
+}
+
+/* ================= Recipe detail: add all ================= */
+const addRecipeBtn = document.getElementById('add-recipe');
+if (addRecipeBtn) {
+  addRecipeBtn.addEventListener('click', () =>
+    addRecipeToShopping(addRecipeBtn.dataset.recipe, addRecipeBtn.dataset.title));
+}
+
+/* ================= Back link (mobile) ================= */
+document.querySelectorAll('[data-nav]').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    history.length > 1 ? history.back() : (location.href = '/');
+  });
+});
+
+/* ================= Print ================= */
+document.querySelectorAll('[data-print]').forEach((b) => {
+  b.addEventListener('click', () => window.print());
+});

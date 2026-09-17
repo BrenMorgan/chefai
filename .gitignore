@@ -1,0 +1,18 @@
+# Python
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Runtime / user data (NOT to be committed)
+recipes.db
+*.db-journal
+uploads/
+
+# Secrets (installed at deploy time by setup.sh)
+.env
+.secret
+
+# Editors / OS
+.DS_Store
+*.swp

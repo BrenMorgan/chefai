@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if recipe else 'New' }} recipe{% endblock %}
+{% block content %}
+<nav class="crumbs">
+  <a href="{{ url_for('index') }}" data-link>← Recipes</a>
+</nav>
+
+<div class="card form-card">
+  <h1>{{ 'Edit recipe' if recipe else 'Add a recipe' }}</h1>
+
+  {% if not recipe %}
+  <div class="import-bar" id="import-bar">
+    <div class="import-row">
+      <input id="import-url" type="url" placeholder="Paste a recipe URL to fill the form…">
+      <button type="button" class="btn btn-primary" id="import-btn">Enter URL</button>
+    </div>
+    <p class="import-status" id="import-status"></p>
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('recipe_edit', recipe_id=recipe.id) if recipe else url_for('recipe_new') }}"
+        id="recipe-form" enctype="multipart/form-data">
+    <input type="hidden" name="image_imported" id="image_imported" value="">
+    <div class="field">
+      <label for="title">Title *</label>
+      <input id="title" name="title" required value="{{ recipe.title if recipe else '' }}" placeholder="e.g. Creamy chicken pasta">
+    </div>
+
+    <div class="field">
+      <label for="image">Photo</label>
+      <div class="img-field">
+        {% set cur_img = recipe.image if recipe else '' %}
+        <img id="img-preview" class="img-preview {{ 'hide' if not cur_img }}"
+             src="{{ url_for('uploads', filename=cur_img) if cur_img else '' }}" alt="Recipe photo">
+        <label class="img-pick" for="image">
+          <input type="file" id="image" name="image" accept="image/*" data-current="{{ cur_img }}">
+          <span>📷 {{ 'Replace photo' if cur_img else 'Add a photo from your phone' }}</span>
+        </label>
+        {% if cur_img %}
+        <label class="img-remove"><input type="checkbox" name="image_remove" value="1"> Remove current photo</label>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="field">
+        <label for="category">Category *</label>
+        <input id="category" name="category" list="cat-list" required
+               value="{{ recipe.category_name if recipe else '' }}" placeholder="Meat-based / Vegetarian…">
+        <datalist id="cat-list">
+          {% for c in categories %}
+          <option value="{{ c.name }}">{{ c.emoji }} {{ c.name }}</option>
+          {% endfor %}
+        </datalist>
+      </div>
+      <div class="field">
+        <label for="difficulty">Difficulty</label>
+        <select id="difficulty" name="difficulty">
+          {% for d in ['Easy', 'Medium', 'Hard'] %}
+          <option {{ 'selected' if recipe and recipe.difficulty == d }}>{{ d }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="grid3">
+      <div class="field"><label for="servings">Servings</label>
+        <input id="servings" name="servings" type="number" min="1" value="{{ recipe.servings if recipe else 2 }}"></div>
+      <div class="field"><label for="prep_time">Prep (min)</label>
+        <input id="prep_time" name="prep_time" type="number" min="0" value="{{ recipe.prep_time if recipe else 10 }}"></div>
+      <div class="field"><label for="cook_time">Cook (min)</label>
+        <input id="cook_time" name="cook_time" type="number" min="0" value="{{ recipe.cook_time if recipe else 20 }}"></div>
+    </div>
+
+    <div class="field">
+      <label>Ingredients</label>
+      <div id="ing-editor"></div>
+      <button type="button" class="btn btn-ghost btn-sm" id="add-ing-row">+ Add ingredient</button>
+    </div>
+
+    <div class="field">
+      <label for="instructions">Method</label>
+      <textarea id="instructions" name="instructions" rows="8" placeholder="One step per line.">{{ recipe.instructions if recipe else '' }}</textarea>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ 'Save changes' if recipe else 'Add recipe' }}</button>
+      <a class="btn btn-ghost" href="{{ url_for('index') }}" data-link>Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const existingIngredients = ({{ (recipe.ingredients if recipe else []) | tojson }});
+</script>
+<script src="{{ url_for('static', filename='form.js') }}"></script>
+{% endblock %}

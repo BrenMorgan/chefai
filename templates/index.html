@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Recipes{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>What are we cooking?</h1>
+  <div class="searchbar">
+    <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>
+    <input id="search" type="search" placeholder="Search recipes or ingredients…" autocomplete="off">
+  </div>
+</section>
+
+<section class="chips" id="chips" role="toolbar" aria-label="Filter by category"></section>
+
+<div class="list-toolbar">
+  <label class="sort-wrap" for="sort">
+    <span>Sort</span>
+    <select id="sort">
+      <option value="name">A–Z</option>
+      <option value="newest">Newest</option>
+      <option value="oldest">Oldest</option>
+      <option value="time">Quickest</option>
+      <option value="category">Category</option>
+    </select>
+  </label>
+  <span id="count" class="count"></span>
+</div>
+
+<div id="recipes" class="cards" aria-live="polite">
+  <div class="loader">Loading recipes…</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.INIT_CATEGORIES = {{ categories | tojson }};</script>
+{% endblock %}

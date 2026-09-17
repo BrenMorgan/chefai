@@ -1,0 +1,1600 @@
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import urljoin
+
+from flask import (Flask, g, jsonify, redirect, render_template, request,
+                   send_from_directory, session, url_for)
+
+try:
+    from PIL import Image as PILImage, ImageDraw as PILImageDraw, ImageOps
+except ImportError:  # Pillow optional; uploads keep original bytes instead
+    PILImage = None
+    ImageOps = None
+    PILImageDraw = None
+
+try:
+    import requests
+except ImportError:
+    requests = None
+try:
+    from curl_cffi import requests as cffi_requests
+except Exception:  # browser-impersonating client (best effort)
+    cffi_requests = None
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
+try:
+    from recipe_scrapers import scrape_me as _scrape_me, scrape_html as _scrape_html
+except Exception:  # recipe-scrapers/tldextract optional
+    _scrape_me = None
+    _scrape_html = None
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("RECIPES_DB", BASE_DIR / "recipes.db"))
+UPLOAD_DIR = BASE_DIR / "uploads"
+PORT = int(os.environ.get("RECIPES_PORT", "5000"))
+
+
+def _load_secret_key():
+    """Stable session key from env, or a generated file next to the app."""
+    env = os.environ.get("RECIPES_SECRET", "").strip()
+    if env:
+        return env
+    path = BASE_DIR / ".secret"
+    try:
+        if path.exists():
+            val = path.read_text().strip()
+            if val:
+                return val
+        val = secrets.token_hex(32)
+        path.write_text(val)
+        os.chmod(path, 0o600)
+        return val
+    except OSError:
+        return secrets.token_hex(32)
+
+
+APP_PASSWORD = os.environ.get("RECIPES_PASSWORD", "").strip()
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+app.secret_key = _load_secret_key()
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=365),
+)
+
+SEED_CATEGORIES = [
+    ("Meat-based", "🥩"),
+    ("Chicken", "🍗"),
+    ("Fish & seafood", "🐟"),
+    ("Vegetarian", "🥬"),
+    ("Vegan", "🌱"),
+]
+
+SEED_RECIPES = [
+    {
+        "title": "Classic Beef Stir Fry",
+        "category": "Meat-based",
+        "servings": 4,
+        "difficulty": "Easy",
+        "prep_time": 15,
+        "cook_time": 10,
+        "instructions": (
+            "Slice the beef thinly against the grain and toss with soy sauce and cornflour.\n"
+            "Heat a wok on high, add oil and sear the beef in batches until browned. Set aside.\n"
+            "Stir-fry the vegetables for 2–3 minutes until crisp-tender.\n"
+            "Return the beef to the wok, pour in the sauce and toss for 1 minute until glossy.\n"
+            "Serve hot over steamed rice."
+        ),
+        "ingredients": [
+            ("beef sirloin", 500, "g", 0),
+            ("broccoli", 2, "heads", 0),
+            ("red bell pepper", 1, "", 0),
+            ("carrot", 2, "", 0),
+            ("soy sauce", 3, "tbsp", 0),
+            ("cornflour", 1, "tbsp", 0),
+            ("garlic", 3, "cloves", 0),
+            ("ginger", 1, "thumb", 0),
+            ("cooking oil", 2, "tbsp", 0),
+            ("steamed rice", 4, "servings", 0),
+        ],
+    },
+    {
+        "title": "Hearty Beef Chili",
+        "category": "Meat-based",
+        "servings": 6,
+        "difficulty": "Medium",
+        "prep_time": 20,
+        "cook_time": 90,
+        "instructions": (
+            "Brown the beef in a large pot, then set aside.\n"
+            "Sauté onion, garlic and chili until fragrant.\n"
+            "Add beef back with tomatoes, beans and spices.\n"
+            "Simmer covered for 1 hour, adding stock as needed.\n"
+            "Season to taste and serve with sour cream and grated cheese."
+        ),
+        "ingredients": [
+            ("minced beef", 750, "g", 0),
+            ("onion", 1, "", 0),
+            ("garlic", 4, "cloves", 0),
+            ("red kidney beans", 400, "g", 0),
+            ("chopped tomatoes", 800, "g", 0),
+            ("beef stock", 250, "ml", 0),
+            ("chili powder", 2, "tbsp", 0),
+            ("cumin", 1, "tsp", 0),
+            ("olive oil", 2, "tbsp", 0),
+            ("sour cream", 1, "tub", 1),
+            ("cheddar cheese", 100, "g", 1),
+        ],
+    },
+    {
+        "title": "Creamy Chicken & Mushroom Pasta",
+        "category": "Chicken",
+        "servings": 4,
+        "difficulty": "Easy",
+        "prep_time": 10,
+        "cook_time": 25,
+        "instructions": (
+            "Cook the pasta in salted water until al dente.\n"
+            "Sear chicken breast seasoned with salt and pepper, then slice.\n"
+            "Sauté garlic and mushrooms in the same pan.\n"
+            "Add cream and stock, simmer until slightly thickened.\n"
+            "Toss with pasta and chicken, season and serve with parmesan."
+        ),
+        "ingredients": [
+            ("chicken breast", 500, "g", 0),
+            ("penne", 400, "g", 0),
+            ("mushrooms", 250, "g", 0),
+            ("garlic", 2, "cloves", 0),
+            ("double cream", 200, "ml", 0),
+            ("chicken stock", 150, "ml", 0),
+            ("parmesan", 50, "g", 1),
+            ("butter", 1, "tbsp", 0),
+        ],
+    },
+    {
+        "title": "Baked Salmon with Lemon Butter",
+        "category": "Fish & seafood",
+        "servings": 2,
+        "difficulty": "Easy",
+        "prep_time": 5,
+        "cook_time": 15,
+        "instructions": (
+            "Preheat the oven to 200°C.\n"
+            "Place salmon fillets on a lined tray.\n"
+            "Melt butter with garlic and lemon juice, brush over the salmon.\n"
+            "Bake for 12–15 minutes until just cooked through.\n"
+            "Garnish with dill and lemon wedges."
+        ),
+        "ingredients": [
+            ("salmon fillet", 2, "", 0),
+            ("butter", 40, "g", 0),
+            ("garlic", 1, "clove", 0),
+            ("lemon", 1, "", 0),
+            ("dill", 1, "handful", 0),
+            ("asparagus", 200, "g", 1),
+        ],
+    },
+    {
+        "title": "Garden Vegetable Curry",
+        "category": "Vegetarian",
+        "servings": 4,
+        "difficulty": "Medium",
+        "prep_time": 15,
+        "cook_time": 30,
+        "instructions": (
+            "Toast the spices for 1 minute in a dry hot pan.\n"
+            "Add oil, onion and garlic, cook until soft.\n"
+            "Add coconut milk, tomatoes and all the vegetables.\n"
+            "Simmer 20 minutes until the veg are tender.\n"
+            "Finish with spinach and coriander, serve with rice or naan."
+        ),
+        "ingredients": [
+            ("potatoes", 3, "", 0),
+            ("carrots", 2, "", 0),
+            ("cauliflower", 0.5, "head", 0),
+            ("green beans", 200, "g", 0),
+            ("cherry tomatoes", 200, "g", 0),
+            ("onion", 1, "", 0),
+            ("garlic", 3, "cloves", 0),
+            ("coconut milk", 400, "ml", 0),
+            ("curry powder", 2, "tbsp", 0),
+            ("cumin", 1, "tsp", 0),
+            ("spinach", 100, "g", 0),
+            ("fresh coriander", 1, "handful", 0),
+        ],
+    },
+    {
+        "title": "Chickpea & Spinach Coconut Soup",
+        "category": "Vegan",
+        "servings": 4,
+        "difficulty": "Easy",
+        "prep_time": 10,
+        "cook_time": 25,
+        "instructions": (
+            "Sauté onion and garlic in oil until translucent.\n"
+            "Add cumin, turmeric and a pinch of chili.\n"
+            "Pour in coconut milk and maybe 300 ml water.\n"
+            "Add chickpeas and simmer 15 minutes.\n"
+            "Stir in spinach until wilted. Season with lemon and salt."
+        ),
+        "ingredients": [
+            ("chickpeas", 400, "g", 0),
+            ("spinach", 150, "g", 0),
+            ("coconut milk", 400, "ml", 0),
+            ("onion", 1, "", 0),
+            ("garlic", 2, "cloves", 0),
+            ("turmeric", 1, "tsp", 0),
+            ("cumin", 1, "tsp", 0),
+            ("chili flakes", 0.5, "tsp", 0),
+            ("lemon", 1, "", 0),
+        ],
+    },
+]
+
+# Ordered shopping-list food groups (aisle order), used to auto-categorise items.
+SHOP_CATEGORIES = [
+    ("🧅 Produce",),
+    ("🌾 Bakery",),
+    ("🥩 Meat & Poultry",),
+    ("🐟 Seafood",),
+    ("🥓 Deli & Chilled",),
+    ("🥛 Dairy & Eggs",),
+    ("❄️ Frozen",),
+    ("🛒 Pantry",),
+    ("🥤 Drinks",),
+    ("🧴 Household",),
+    ("🧂 Other",),
+]
+
+_PANTRY_KW = [
+    "chickpea", "lentil", "kidney bean", "pinto bean", "black bean",
+    "baked bean", "mixed bean", "cannellini", "butter bean", "chick peas",
+    "canned", "tinned", "jar", "tin", "flour", "sugar", "salt", "pepper",
+    "spice", "oil", "vinegar", "soy", "sauce", "stock", "broth", "pasta",
+    "spaghetti", "noodle", "rice", "quinoa", "couscous", "oats", "cereal",
+    "breadcrumb", "cornflour", "starch", "yeast", "baking", "chocolate",
+    "cocoa", "vanilla", "honey", "syrup", "jam", "preserve", "mustard",
+    "ketchup", "mayonnaise", "turmeric", "cumin", "paprika", "curry",
+    "cinnamon", "nutmeg", "coconut milk", "paste", "taco", "seasoning",
+    "lemon juice", "stock cube", "soda water", "tonic", "olive", "powder",
+    "dressing", "peanut",
+]
+
+_PRODUCE_KW = [
+    "broccoli", "cauliflower", "cabbage", "brussel", "leek", "onion",
+    "shallot", "garlic", "ginger", "celery", "carrot", "turnip", "beet",
+    "beetroot", "radish", "potato", "sweet potato", "yam", "avocado", "tomato",
+    "pepper", "cucumber", "aubergine", "eggplant", "zucchini", "courgette",
+    "squash", "pumpkin", "green bean", "snap pea", "peas", "corn",
+    "mushroom", "asparagus", "spinach", "kale", "lettuce", "salad",
+    "rocket", "arugula", "coriander", "parsley", "dill", "basil", "mint",
+    "chive", "thyme", "rosemary", "sage", "oregano", "spring onion",
+    "scallion", "chili", "chilli", "lemon", "lime", "orange", "apple",
+    "banana", "berry", "berries", "grape", "fruit", "watermelon", "melon",
+    "pineapple", "mango", "peach", "plum", "nectarine", "pear", "carrot",
+]
+
+_MEAT_KW = [
+    "beef", "chicken", "pork", "lamb", "turkey", "duck", "goose", "veal",
+    "venison", "steak", "tenderloin", "brisket", "rib", "skewer", "mince",
+    "minced meat", "mincemeat", "minced beef", "minced pork", "minced lamb",
+    "ground beef", "ground pork", "ground turkey", "ground chicken",
+    "ground meat", "meat", "meatball", "burger", "chop", "breast",
+    "drumstick", "thigh", "liver", "kebab", "banger",
+]
+
+_DELI_KW = [
+    "bacon", "ham", "gammon", "salami", "chorizo", "prosciutto",
+    "mortadella", "pepperoni", "pastrami", "pancetta", "speck",
+    "guanciale", "sausage", "hot dog", "frankfurter", "bratwurst",
+    "cabanossi", "kransky", "cold cuts", "deli", "luncheon", "pate",
+]
+
+_FISH_KW = [
+    "fish", "salmon", "tuna", "cod", "haddock", "trout", "shrimp", "prawn",
+    "scallop", "mussel", "crab", "oyster", "anchovy", "anchovies", "sardine",
+    "sardines", "mackerel", "seafood", "calamari", "squid", "basa",
+    "lobster", "crayfish", "clams", "octopus", "eel", "whitebait", "fishcake",
+]
+
+_DRINKS_KW = [
+    "juice", "soda", "cola", "lemonade", "soft drink", "cordial", "coffee",
+    "tea", "beer", "cider", "wine", "water", "sparkling water", "tonic",
+    "smoothie", "energy drink",
+]
+
+_HOUSEHOLD_KW = [
+    "toilet paper", "paper towel", "kitchen towel", "laundry", "detergent",
+    "soap", "shampoo", "conditioner", "toothpaste", "toothbrush",
+    "deodorant", "dish wash", "dish soap", "dishwasher", "cleaning",
+    "bleach", "bin bag", "garbage bag", "rubbish bag", "battery",
+    "batteries", "foil", "cling film", "cling wrap", "glad wrap",
+    "plastic wrap", "tissue", "tissues", "aluminium",
+]
+
+_CONDIMENT_KW = ["fish sauce", "oyster sauce", "worcestershire sauce",
+                 "stock", "broth", "bouillon", "consomme", "consommé"]
+
+_DAIRY_KW = [
+    "milk", "cream", "butter", "cheese", "yogurt", "yoghurt", "egg",
+    "mozzarella", "parmesan", "cheddar", "feta", "ricotta", "greek",
+    "sour cream", "brie", "camembert", "philadelphia", "mascarpone",
+    "quark", "crème", "creme fraiche", "margarine",
+]
+
+_BAKERY_KW = [
+    "bread", "baguette", "roll", "bagel", "pita", "tortilla", "flatbread",
+    "bun", "loaf", "toast", "croissant", "crumpet", "ciabatta", "naan",
+    "kaiser", "wraps", "chapati", "naan", "english muffin", "bagel",
+    "cracker",
+]
+
+_FROZEN_KW = ["frozen", "ice cream", "icecream", "peas frozen"]
+
+
+def _kw_match(text, words):
+    """Whole-word keyword match (plural-tolerant), avoiding substring traps
+    like 'mince' in 'minced garlic' or 'ham' in 'graham'."""
+    for w in words:
+        if re.search(r"\b" + re.escape(w) + r"(?:e?s)?\b", text):
+            return True
+    return False
+
+
+def infer_category(name):
+    """Guess a supermarket aisle from an ingredient name."""
+    lower = (name or "").lower()
+
+    def _has(words):
+        return _kw_match(lower, words)
+
+    if _has(_FROZEN_KW):
+        return "Frozen"
+    if _has(_HOUSEHOLD_KW):
+        return "Household"
+    if _has(_CONDIMENT_KW):
+        return "Pantry"
+    if _has(_DELI_KW):
+        return "Deli & Chilled"
+    if _has(_MEAT_KW):
+        return "Meat & Poultry"
+    if _has(_FISH_KW):
+        return "Seafood"
+    if _has(_DAIRY_KW):
+        return "Dairy & Eggs"
+    if _has(_BAKERY_KW):
+        return "Bakery"
+    if _has(_DRINKS_KW) and not _has(["water chestnut", "watermelon", "melon"]):
+        return "Drinks"
+    if _has(_PANTRY_KW):
+        return "Pantry"
+    if _has(_PRODUCE_KW):
+        return "Produce"
+    return "Other"
+
+
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(DB_PATH)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(exc):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db():
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            emoji TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS recipes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category_id INTEGER,
+            servings INTEGER DEFAULT 2,
+            difficulty TEXT DEFAULT 'Easy',
+            prep_time INTEGER DEFAULT 10,
+            cook_time INTEGER DEFAULT 20,
+            instructions TEXT DEFAULT '',
+            image TEXT DEFAULT '',
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ingredients (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recipe_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            qty REAL DEFAULT 1,
+            unit TEXT DEFAULT '',
+            is_optional INTEGER DEFAULT 0,
+            FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS shopping_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            qty REAL DEFAULT 1,
+            unit TEXT DEFAULT '',
+            checked INTEGER DEFAULT 0,
+            category TEXT DEFAULT 'Other',
+            source_recipe_id INTEGER,
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (source_recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ingredients_recipe ON ingredients(recipe_id);
+        CREATE INDEX IF NOT EXISTS idx_recipes_category ON recipes(category_id);
+        """
+    )
+
+    UPLOAD_DIR.mkdir(exist_ok=True)
+
+    # Migration: add category to shopping_items on existing databases.
+    cols = [r[1] for r in db.execute("PRAGMA table_info(shopping_items)").fetchall()]
+    if "category" not in cols:
+        db.execute("ALTER TABLE shopping_items ADD COLUMN category TEXT DEFAULT 'Other'")
+
+    # Migration: add photo column to recipes on existing databases.
+    rcols = [r[1] for r in db.execute("PRAGMA table_info(recipes)").fetchall()]
+    if "image" not in rcols:
+        db.execute("ALTER TABLE recipes ADD COLUMN image TEXT DEFAULT ''")
+
+    for name, emoji in SEED_CATEGORIES:
+        db.execute(
+            "INSERT OR IGNORE INTO categories (name, emoji) VALUES (?, ?)",
+            (name, emoji),
+        )
+
+    has_recipes = db.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
+    if not has_recipes:
+        for seed in SEED_RECIPES:
+            cat = db.execute(
+                "SELECT id FROM categories WHERE name = ?", (seed["category"],)
+            ).fetchone()
+            cur = db.execute(
+                """INSERT INTO recipes (title, category_id, servings, difficulty,
+                   prep_time, cook_time, instructions)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    seed["title"],
+                    cat["id"],
+                    seed["servings"],
+                    seed["difficulty"],
+                    seed["prep_time"],
+                    seed["cook_time"],
+                    seed["instructions"],
+                ),
+            )
+            rid = cur.lastrowid
+            for name, qty, unit, opt in seed["ingredients"]:
+                db.execute(
+                    """INSERT INTO ingredients (recipe_id, name, qty, unit, is_optional)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (rid, name, qty, unit, opt),
+                )
+    db.commit()
+    db.close()
+
+
+def load_recipes():
+    """Return recipes with category, ingredient count and total time."""
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT r.*, c.name AS category_name, c.emoji AS category_emoji,
+               (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id = r.id) AS ingredient_count
+        FROM recipes r
+        LEFT JOIN categories c ON c.id = r.category_id
+        ORDER BY r.title COLLATE NOCASE
+        """
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_recipe(recipe_id):
+    db = get_db()
+    row = db.execute(
+        """
+        SELECT r.*, c.name AS category_name, c.emoji AS category_emoji
+        FROM recipes r
+        LEFT JOIN categories c ON c.id = r.category_id
+        WHERE r.id = ?
+        """,
+        (recipe_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    recipe = dict(row)
+    recipe["ingredients"] = [
+        dict(i) for i in db.execute(
+            "SELECT * FROM ingredients WHERE recipe_id = ? ORDER BY is_optional, id",
+            (recipe_id,),
+        )
+    ]
+    return recipe
+
+
+def fetch_categories():
+    db = get_db()
+    rows = db.execute("SELECT * FROM categories ORDER BY name COLLATE NOCASE").fetchall()
+    return [dict(r) for r in rows]
+
+
+def parse_ingredient_rows():
+    """Read ingredient arrays from a multipart/form POST."""
+    names = request.form.getlist("ingredient_name")
+    qty = request.form.getlist("ingredient_qty")
+    unit = request.form.getlist("ingredient_unit")
+    optional = request.form.getlist("ingredient_optional")
+    out = []
+    for idx, name in enumerate(names):
+        clean = (name or "").strip()
+        if not clean:
+            continue
+        try:
+            q = float((qty[idx] if idx < len(qty) else "") or 0)
+        except ValueError:
+            q = 0.0
+        u = (unit[idx] if idx < len(unit) else "").strip()
+        opt = 1 if (idx < len(optional) and optional[idx]) else 0
+        out.append((clean, q if q else 1, u, opt))
+    return out
+
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+_IMAGE_CTYPES = {
+    "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png",
+    "image/webp": ".webp", "image/gif": ".gif", "image/avif": ".avif",
+    "image/heic": ".heic", "image/heif": ".heif", "image/bmp": ".bmp",
+}
+
+
+def save_recipe_image(file_storage):
+    """Validate and store an uploaded recipe photo. Returns the stored name."""
+    if file_storage is None or not file_storage.filename:
+        return None
+    if (file_storage.mimetype or "").lower() not in ALLOWED_IMAGE_TYPES:
+        return None
+    name = f"{secrets.token_hex(8)}.jpg"
+    dest = UPLOAD_DIR / name
+    if PILImage is not None:
+        try:
+            img = PILImage.open(file_storage.stream)
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((1400, 1400))
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            img.save(dest, "JPEG", quality=86, optimize=True)
+            return name
+        except Exception:
+            return None
+    # Pillow unavailable: keep the original bytes under the .jpg name.
+    file_storage.save(dest)
+    return name
+
+
+def remove_stored_image(name):
+    if name:
+        (UPLOAD_DIR / name).unlink(missing_ok=True)
+
+
+# --------------------------------------------------------------------------
+# URL import (recipe scraping)
+# --------------------------------------------------------------------------
+
+IMPORT_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/131.0 Safari/537.36")
+}
+IMPORT_TIMEOUT = 15
+IMPORT_IMAGE_MAX = 16 * 1024 * 1024
+# Convert imported imperial measures (lb, oz, cups, tbsp, ...) to metric.
+IMPORT_METRIC = (os.environ.get("IMPORT_METRIC", "1").strip().lower()
+                 not in ("0", "false", "no", "off"))
+
+_FRACS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3,
+          "⅛": 0.125, "⅜": 0.375, "⅝": 0.625, "⅞": 0.875}
+
+_UNITS = {
+    "g", "kg", "ml", "l", "cl", "dl", "mg",
+    "tbsp", "tablespoon", "tablespoons", "tsp", "teaspoon", "teaspoons",
+    "cup", "cups", "oz", "ounce", "ounces", "floz", "fl oz", "lb", "lbs",
+    "pound", "pounds", "pint", "pints", "quart", "quarts", "gallon",
+    "gallons",
+    "clove", "cloves", "bunch", "bunches", "handful", "handfuls",
+    "splash", "splashes", "stick", "sticks", "slice", "slices", "pinch",
+    "pinches", "tin", "tins", "can", "cans", "jar", "jars", "packet",
+    "packets", "bag", "bags", "dash", "dashes", "knob", "knobs", "whole",
+    "medium", "large", "small", "piece", "pieces", "wedge", "wedges",
+    "fillet", "fillets", "rasher", "rashers", "sprig", "sprigs",
+    "comment", "punnet", "punnets", "leaf", "leaves",
+}
+
+# Imperial -> metric conversion factors (mass in g, volume in ml).
+_METRIC_MASS = {
+    "oz": 28.3495, "ounce": 28.3495, "ounces": 28.3495,
+    "lb": 453.592, "lbs": 453.592, "pound": 453.592, "pounds": 453.592,
+}
+_METRIC_VOLUME = {
+    "cup": 236.588, "cups": 236.588,
+    "tbsp": 14.7868, "tablespoon": 14.7868, "tablespoons": 14.7868,
+    "tsp": 4.92892, "teaspoon": 4.92892, "teaspoons": 4.92892,
+    "floz": 29.5735, "fl oz": 29.5735,
+    "pint": 473.176, "pints": 473.176,
+    "quart": 946.353, "quarts": 946.353,
+    "gallon": 3785.41, "gallons": 3785.41,
+}
+
+_PLACEHOLDER_PALETTES = {
+    "Meat-based": ("#4a201a", "#7a3a26"),
+    "Chicken": ("#5a3417", "#8a5723"),
+    "Fish & seafood": ("#16313f", "#2c5a6e"),
+    "Vegetarian": ("#1d3a26", "#3f6b42"),
+    "Vegan": ("#1e4022", "#467b3e"),
+}
+
+
+def _to_number(token):
+    token = (token or "").strip()
+    if token in _FRACS:
+        return _FRACS[token]
+    m = re.fullmatch(r"(\d+)\s+(\d+)/(\d+)", token)          # 1 1/2
+    if m:
+        return int(m.group(1)) + int(m.group(2)) / int(m.group(3))
+    m = re.fullmatch(r"(\d+)/(\d+)", token)                  # 1/2
+    if m:
+        return int(m.group(1)) / int(m.group(2))
+    m = re.fullmatch(r"(\d+)([¼½¾⅓⅔])", token)              # 1½
+    if m:
+        return int(m.group(1)) + _FRACS[m.group(2)]
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
+def to_metric(qty, unit):
+    """Convert an imperial qty/unit to metric. Returns (qty, unit)."""
+    u = (unit or "").strip().lower()
+    try:
+        qty = float(qty)
+    except (TypeError, ValueError):
+        return qty, unit
+    if not qty or u not in _METRIC_MASS and u not in _METRIC_VOLUME:
+        return qty, unit
+    if u in _METRIC_MASS:
+        g = qty * _METRIC_MASS[u]
+        if g >= 1000:
+            return round(g / 1000, 2), "kg"
+        return round(g), "g"
+    ml = qty * _METRIC_VOLUME[u]
+    if ml >= 1000:
+        return round(ml / 1000, 2), "l"
+    return round(ml), "ml"
+
+
+def parse_ingredient_text(text):
+    """Split an ingredient string like '125g plain flour' / '2 tbsp oil'.
+
+    Returns (name, qty, unit) or None for empty strings.
+    """
+    t = (text or "").strip()
+    if not t:
+        return None
+    t = re.sub(r"\bfl\.?\s*oz\b\.?", "floz", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bfluid\s+ounces?\b", "floz", t, flags=re.IGNORECASE)
+
+    qty = 1
+    rest = t
+    m = re.match(r"^(\d+\s*[¼½¾⅓⅔]|\d+(?:\s+\d+/\d+|\d*\.\d+|/\d+)?|\d+|[¼½¾⅓⅔])", t)
+    if m and "/" not in m.group(1).replace(" ", "") or (m and _to_number(m.group(1)) is not None):
+        num = _to_number(m.group(1))
+        if num is not None:
+            qty = num
+            rest = t[m.end():].strip()
+    # drop a leading can-size like (400g), (28 ounce) or 400 g
+    m = re.match(
+        r"^(?:\(\s*\d+(?:\.\d+)?\s*[- ]?\s*"
+        r"(?:fl\.?\s*oz|g|kg|ml|l|oz|lb|ounce|pound|gram)s?\.?\s*\)"
+        r"|\d+(?:\.\d+)?\s*[- ]?\s*(?:g|kg|ml|l|oz|lb)s?\.?)"
+        r"\s*", rest)
+    if m:
+        rest = rest[m.end():].strip()
+
+    # drop any remaining can sizes, e.g. "1 can (400g) chopped tomatoes"
+    rest = re.sub(
+        r"\(\s*\d+(?:\.\d+)?\s*[- ]?\s*"
+        r"(?:fl\.?\s*oz|g|kg|ml|l|oz|lb|ounce|pound|gram)s?\.?\s*\)",
+        " ", rest).strip()
+    rest = re.sub(r"\s{2,}", " ", rest)
+
+    words = rest.split()
+    unit_parts = []
+    i = 0
+    while i < len(words) and words[i].strip("()").lower() in _UNITS:
+        unit_parts.append(words[i].strip("()").lower())
+        i += 1
+    while i < len(words) and words[i].strip("()").lower() == "of":
+        i += 1
+    unit = " ".join(unit_parts)
+    name = " ".join(words[i:]).strip()
+    name = re.sub(r"\s{2,}", " ", name)
+    name = name.strip("*(,;-")
+
+    if not name:
+        name = rest
+    if not name:
+        name = text
+    return name, qty, unit
+
+
+def _split_instructions(raw):
+    if not raw:
+        return []
+    return [s for s in (line.strip() for line in raw.split("\n")) if s]
+
+
+def _parse_duration(iso):
+    if not iso:
+        return None
+    m = re.match(r"P(?:(?:(\d+)W)|(?:(\d+)D))?(?:T(?:(\d+)H)?(?:(\d+)M)?)?", iso.strip().upper())
+    if not m:
+        return None
+    weeks, days, hours, mins = m.groups()
+    total = (int(mins or 0) + int(hours or 0) * 60 + int(days or 0) * 1440
+             + int(weeks or 0) * 10080)
+    return total
+
+
+def _jsonld_recipe(data):
+    """Walk parsed JSON-LD looking for a Recipe node."""
+    if isinstance(data, dict):
+        typ = data.get("@type")
+        is_recipe = typ == "Recipe" or (isinstance(typ, list) and "Recipe" in typ)
+        if is_recipe and ("recipeIngredient" in data or "name" in data):
+            return data
+        for node in data.get("@graph", []) or []:
+            found = _jsonld_recipe(node)
+            if found:
+                return found
+        for key in ("mainEntity", "itemListElement"):
+            node = data.get(key)
+            if node:
+                found = _jsonld_recipe(node)
+                if found:
+                    return found
+    elif isinstance(data, list):
+        for node in data:
+            found = _jsonld_recipe(node)
+            if found:
+                return found
+    return None
+
+
+def _first_image(field):
+    if isinstance(field, list):
+        for v in field:
+            got = _first_image(v)
+            if got:
+                return got
+        return None
+    if isinstance(field, dict):
+        return field.get("url")
+    if isinstance(field, str):
+        return field.strip() or None
+    return None
+
+
+def fetch_page(url):
+    """Fetch a page's HTML, impersonating a browser to dodge bot blocks."""
+    headers = dict(IMPORT_HEADERS)
+    headers.update({
+        "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,"
+                   "image/avif,image/webp,*/*;q=0.8"),
+        "Accept-Language": "en-US,en;q=0.9",
+        "Upgrade-Insecure-Requests": "1",
+    })
+    if cffi_requests is not None:
+        try:
+            r = cffi_requests.get(url, impersonate="chrome", headers=headers,
+                                  timeout=IMPORT_TIMEOUT, allow_redirects=True)
+            r.raise_for_status()
+            return r.text, str(r.url)
+        except Exception:
+            pass
+    if requests is None:
+        raise RuntimeError("no HTTP client available")
+    resp = requests.get(url, headers=headers, timeout=IMPORT_TIMEOUT)
+    resp.raise_for_status()
+    return resp.text, resp.url
+
+
+def og_image_from_html(html, base):
+    """og:image (and twitter:image) fallback from raw HTML."""
+    if BeautifulSoup is None or not html:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    for attr in ("property", "name"):
+        meta = soup.find("meta", attrs={attr: "og:image"}) or \
+            soup.find("meta", attrs={attr: "twitter:image"})
+        if meta and meta.get("content"):
+            return _abs_url(meta["content"], base)
+    return None
+
+
+def _jsonld_from_html(html, url):
+    """Extract a recipe from schema.org JSON-LD embedded in a page."""
+    if BeautifulSoup is None or not html:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+
+    recipe = None
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or script.get_text())
+        except (TypeError, ValueError):
+            continue
+        recipe = _jsonld_recipe(data)
+        if recipe:
+            break
+    if not recipe:
+        return None
+
+    instructions = recipe.get("recipeInstructions") or []
+    steps = []
+    if isinstance(instructions, str):
+        steps = _split_instructions(instructions)
+    elif isinstance(instructions, list):
+        for it in instructions:
+            if isinstance(it, str) and it.strip():
+                steps.append(it.strip())
+            elif isinstance(it, dict):
+                if it.get("@type") == "ItemList":
+                    for sub in it.get("itemListElement") or []:
+                        if isinstance(sub, dict):
+                            txt = sub.get("text") or sub.get("name") or ""
+                            if isinstance(txt, dict):
+                                txt = txt.get("text") or txt.get("name") or ""
+                            if str(txt).strip():
+                                steps.append(str(txt).strip())
+                        elif isinstance(sub, str):
+                            steps.append(sub.strip())
+                else:
+                    txt = it.get("text") or it.get("name") or ""
+                    if isinstance(txt, dict):
+                        txt = txt.get("text") or txt.get("name") or ""
+                    if str(txt).strip():
+                        steps.append(str(txt).strip())
+
+    ingredients = recipe.get("recipeIngredient") or recipe.get("ingredients") or []
+    if isinstance(ingredients, str):
+        ingredients = [ingredients]
+    if not steps or not ingredients:
+        return None
+
+    yield_v = recipe.get("recipeYield")
+    servings = None
+    if isinstance(yield_v, list):
+        yield_v = yield_v[0] if yield_v else None
+    if yield_v:
+        m = re.search(r"\b\d+\b", str(yield_v))
+        if m:
+            servings = int(m.group(0))
+
+    return {
+        "title": (recipe.get("name") or "").strip(),
+        "ingredients": [str(x).strip() for x in ingredients if str(x).strip()],
+        "instructions": "\n".join(steps),
+        "image": _first_image(recipe.get("image")),
+        "og_image": og_image_from_html(html, url),
+        "yields": servings,
+        "prep": _parse_duration(recipe.get("prepTime")),
+        "cook": _parse_duration(recipe.get("cookTime")),
+        "category": recipe.get("recipeCategory") or "",
+    }
+
+
+def _scraper_to_dict(s, html=None, url=None):
+    """Normalize a recipe-scrapers AbstractScraper into our dict."""
+    ingredients = s.ingredients()
+    if not (s.title() and ingredients):
+        return None
+    try:
+        prep = int(s.prep_time() or 0) or None
+    except Exception:
+        prep = None
+    try:
+        cook = int(s.cook_time() or 0) or None
+    except Exception:
+        cook = None
+    try:
+        meta_cat = str(s.category() or "")
+    except Exception:
+        meta_cat = ""
+    servings = None
+    try:
+        m = re.search(r"\b\d+\b", str(s.yields()))
+        if m:
+            servings = int(m.group(0))
+    except Exception:
+        pass
+    try:
+        image = (s.image() or "").strip()
+    except Exception:
+        image = ""
+    og = og_image_from_html(html, url) if html else None
+    return {
+        "title": s.title().strip(),
+        "ingredients": [str(x).strip() for x in ingredients],
+        "instructions": "\n".join(_split_instructions(s.instructions())),
+        "image": image,
+        "og_image": og,
+        "yields": servings,
+        "prep": prep,
+        "cook": cook,
+        "category": meta_cat,
+    }
+
+
+def scrape_recipe(url):
+    """Extract a recipe from a page. Returns a dict or None."""
+    html = final_url = None
+    try:
+        html, final_url = fetch_page(url)
+    except Exception:
+        html = None
+    base = final_url or url
+
+    if html and _scrape_html is not None:
+        try:
+            rec = _scraper_to_dict(_scrape_html(html, org_url=base, wild_mode=True),
+                                   html, base)
+            if rec:
+                return rec
+        except Exception:
+            pass
+    if html:
+        rec = _jsonld_from_html(html, base)
+        if rec:
+            return rec
+
+    # Last resort: let recipe-scrapers fetch it itself.
+    if _scrape_me is not None:
+        try:
+            rec = _scraper_to_dict(_scrape_me(url))
+            if rec:
+                return rec
+        except Exception:
+            pass
+    return None
+
+
+def guess_recipe_category(ingredients):
+    """Pick a recipe category from ingredient names."""
+    text = " ".join((i or "") for i in ingredients).lower()
+    for condiment in ("fish sauce", "oyster sauce", "worcestershire sauce",
+                      "fish stock"):
+        text = text.replace(condiment, "")
+    if _kw_match(text, ["chicken"]):
+        return "Chicken"
+    if _kw_match(text, _FISH_KW):
+        return "Fish & seafood"
+    if _kw_match(text, _MEAT_KW + _DELI_KW):
+        return "Meat-based"
+    if _kw_match(text, _DAIRY_KW):
+        return "Vegetarian"
+    return "Vegan"
+
+
+def _blend(c1, c2, f):
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return tuple(round(a[i] + (b[i] - a[i]) * f) for i in range(3))
+
+
+def placeholder_image(category):
+    """Generate a generic plate-and-cutlery image for recipe-less photos."""
+    key = category if category in _PLACEHOLDER_PALETTES else "default"
+    lo, hi = _PLACEHOLDER_PALETTES.get(key, ("#3a2a14", "#6b4a26"))
+    name = f"ph-{re.sub(r'[^a-z0-9]+', '-', key.lower()).strip('-') or 'default'}.jpg"
+    dest = UPLOAD_DIR / name
+    if dest.exists():
+        return name
+    if PILImage is None:
+        return None
+
+    W = H = 900
+    img = PILImage.new("RGB", (W, H))
+    px = img.load()
+    for y in range(H):
+        col = _blend(lo, hi, y / H)
+        for x in range(W):
+            px[x, y] = col
+
+    draw = PILImageDraw.Draw(img)
+    cy = int(H * 0.56)
+    # plate
+    draw.ellipse(
+        [int(W * 0.26), cy - int(H * 0.30), int(W * 0.74), cy + int(H * 0.30)],
+        fill="#efe6d0")
+    draw.ellipse(
+        [int(W * 0.30), cy - int(H * 0.24), int(W * 0.70), cy + int(H * 0.24)],
+        fill="#e6d9b8")
+    draw.ellipse(
+        [int(W * 0.38), cy - int(H * 0.16), int(W * 0.62), cy + int(H * 0.16)],
+        fill="#f5eed9")
+    # fork (left)
+    fx = int(W * 0.335)
+    draw.rounded_rectangle([fx - 5, cy - int(H * 0.20), fx + 5, cy + int(H * 0.22)],
+                           radius=8, fill="#fbf6e6")
+    for i in range(3):
+        py = cy + int(H * 0.17) + i * 22
+        draw.rounded_rectangle([fx - 24, py - 4, fx + 6, py + 4], radius=4, fill="#fbf6e6")
+    # knife (right)
+    kx = int(W * 0.655)
+    draw.rounded_rectangle([kx - 6, cy - int(H * 0.20), kx + 6, cy],
+                           radius=10, fill="#fbf6e6")
+    draw.rounded_rectangle([kx - 5, cy, kx + 5, cy + int(H * 0.20)], radius=10,
+                           fill="#cdbf9f")
+
+    img.save(dest, "JPEG", quality=84, optimize=True)
+    return name
+
+
+def _abs_url(url, base):
+    """Make a possibly protocol-relative / root-relative URL absolute."""
+    url = (url or "").strip()
+    if url.startswith("//"):
+        return "https:" + url
+    if base and url.startswith("/"):
+        return urljoin(base, url)
+    return url
+
+
+def fetch_image_to_uploads(image_url, referer=None):
+    if not image_url:
+        return None
+    if not image_url.lower().startswith(("http://", "https://")):
+        return None
+    headers = dict(IMPORT_HEADERS)
+    headers["Accept"] = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+    if referer:
+        headers["Referer"] = referer
+    resp = None
+    if cffi_requests is not None:
+        try:
+            resp = cffi_requests.get(image_url, impersonate="chrome",
+                                     headers=headers, timeout=IMPORT_TIMEOUT,
+                                     allow_redirects=True)
+            resp.raise_for_status()
+        except Exception:
+            resp = None
+    if resp is None:
+        if requests is None:
+            return None
+        try:
+            resp = requests.get(image_url, headers=headers, timeout=IMPORT_TIMEOUT)
+            resp.raise_for_status()
+        except Exception:
+            return None
+    try:
+        data = resp.content
+        if not data or len(data) > IMPORT_IMAGE_MAX:
+            return None
+        ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if PILImage is not None:
+            try:
+                img = PILImage.open(io.BytesIO(data))
+                img = ImageOps.exif_transpose(img)
+                img.thumbnail((1400, 1400))
+                if img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+                name = f"{secrets.token_hex(8)}.jpg"
+                img.save(UPLOAD_DIR / name, "JPEG", quality=86, optimize=True)
+                return name
+            except Exception:
+                pass
+        is_image = (ctype.startswith("image/")
+                    or data.startswith(b"\xff\xd8\xff")
+                    or data.startswith(b"\x89PNG")
+                    or data.startswith(b"GIF8")
+                    or data.startswith(b"RIFF"))
+        if is_image:
+            ext = _IMAGE_CTYPES.get(ctype, ".jpg")
+            name = f"{secrets.token_hex(8)}{ext}"
+            (UPLOAD_DIR / name).write_bytes(data)
+            return name
+        return None
+    except Exception:
+        return None
+
+
+def fetch_og_image(url):
+    """Grab the og:image fallback when the recipe has no photo."""
+    try:
+        html, final_url = fetch_page(url)
+    except Exception:
+        return None
+    ref = _abs_url(og_image_from_html(html, final_url or url), final_url or url)
+    return fetch_image_to_uploads(ref, referer=final_url or url)
+
+
+def upsert_recipe(recipe_id=None):
+    db = get_db()
+    title = request.form.get("title", "").strip()
+    category = request.form.get("category", "").strip()
+    if not title:
+        return None, "Title is required."
+    if not category:
+        return None, "Category is required."
+
+    cat = db.execute(
+        "SELECT id FROM categories WHERE name = ?", (category,)
+    ).fetchone()
+    if cat is None:
+        cur = db.execute("INSERT INTO categories (name) VALUES (?)", (category,))
+        cat_id = cur.lastrowid
+    else:
+        cat_id = cat["id"]
+
+    def _int(field, default):
+        try:
+            return int(request.form.get(field) or default)
+        except ValueError:
+            return default
+
+    fields = (
+        title,
+        cat_id,
+        _int("servings", 2),
+        request.form.get("difficulty", "Easy").strip() or "Easy",
+        _int("prep_time", 10),
+        _int("cook_time", 20),
+        request.form.get("instructions", "").strip(),
+    )
+
+    if recipe_id is None:
+        cur = db.execute(
+            """INSERT INTO recipes
+               (title, category_id, servings, difficulty, prep_time, cook_time, instructions)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            fields,
+        )
+        recipe_id = cur.lastrowid
+    else:
+        db.execute(
+            """UPDATE recipes SET title=?, category_id=?, servings=?, difficulty=?,
+               prep_time=?, cook_time=?, instructions=? WHERE id=?""",
+            fields + (recipe_id,),
+        )
+        db.execute("DELETE FROM ingredients WHERE recipe_id = ?", (recipe_id,))
+
+    for name, q, u, opt in parse_ingredient_rows():
+        db.execute(
+            """INSERT INTO ingredients (recipe_id, name, qty, unit, is_optional)
+               VALUES (?, ?, ?, ?, ?)""",
+            (recipe_id, name, q, u, opt),
+        )
+
+    old_img = db.execute(
+        "SELECT image FROM recipes WHERE id = ?", (recipe_id,)
+    ).fetchone()["image"]
+    imported = (request.form.get("image_imported") or "").strip()
+    if imported and not re.fullmatch(
+            r"(?:[0-9a-f]{16}|ph-[a-z0-9-]+)\.(?:jpg|jpeg|png|webp|gif|avif|heic|heif|bmp)",
+            imported):
+        imported = ""
+    if imported and not (UPLOAD_DIR / imported).exists():
+        imported = ""
+    new_img = save_recipe_image(request.files.get("image"))
+    if new_img:
+        if imported and imported != new_img:
+            remove_stored_image(imported)
+        if old_img and old_img != new_img:
+            remove_stored_image(old_img)
+        db.execute("UPDATE recipes SET image = ? WHERE id = ?", (new_img, recipe_id))
+    elif request.form.get("image_remove"):
+        remove_stored_image(old_img)
+        if imported and imported != old_img:
+            remove_stored_image(imported)
+        db.execute("UPDATE recipes SET image = '' WHERE id = ?", (recipe_id,))
+    elif imported:
+        if old_img and old_img != imported:
+            remove_stored_image(old_img)
+        db.execute("UPDATE recipes SET image = ? WHERE id = ?", (imported, recipe_id))
+
+    db.commit()
+    return recipe_id, None
+
+
+@app.route("/uploads/<path:filename>")
+def uploads(filename):
+    return send_from_directory(UPLOAD_DIR, filename)
+
+
+_PUBLIC_PATHS = {"/login", "/logout", "/manifest.webmanifest", "/sw.js",
+                 "/favicon.ico"}
+
+
+@app.before_request
+def _require_login():
+    """Gate everything behind the shared password (when one is configured)."""
+    if not APP_PASSWORD:
+        return None
+    path = request.path
+    if path.startswith("/static/") or path in _PUBLIC_PATHS:
+        return None
+    if session.get("auth"):
+        return None
+    if path.startswith("/api/") or request.accept_mimetypes.best == "application/json":
+        return jsonify({"ok": False, "error": "Please sign in."}), 401
+    return redirect(url_for("login", next=path))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not APP_PASSWORD:
+        return redirect(url_for("index"))
+    nxt = request.values.get("next", "")
+    if not (nxt.startswith("/") and not nxt.startswith("//")):
+        nxt = url_for("index")
+    error = None
+    if request.method == "POST":
+        if hmac.compare_digest(request.form.get("password", ""), APP_PASSWORD):
+            session.permanent = True
+            session["auth"] = True
+            return redirect(nxt)
+        time.sleep(1)
+        error = "Wrong password — try again."
+    return render_template("login.html", error=error, next=nxt)
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/")
+def index():
+    return render_template("index.html", categories=fetch_categories())
+
+
+@app.route("/api/recipes")
+def api_recipes():
+    db = get_db()
+    q = (request.args.get("q") or "").strip()
+    cat = request.args.get("cat") or ""
+    sort = request.args.get("sort") or "name"
+
+    sql = """
+        SELECT r.*, c.name AS category_name, c.emoji AS category_emoji,
+               (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id = r.id) AS ingredient_count
+        FROM recipes r
+        LEFT JOIN categories c ON c.id = r.category_id
+        WHERE 1=1
+    """
+    params = []
+    if cat:
+        sql += " AND c.name = ?"
+        params.append(cat)
+    if q:
+        sql += (
+            " AND (r.title LIKE ? COLLATE NOCASE OR EXISTS ("
+            "SELECT 1 FROM ingredients i2 WHERE i2.recipe_id = r.id "
+            "AND i2.name LIKE ? COLLATE NOCASE))"
+        )
+        params += [f"%{q}%", f"%{q}%"]
+
+    order = {
+        "name": "r.title COLLATE NOCASE ASC",
+        "newest": "r.created_at DESC, r.id DESC",
+        "oldest": "r.created_at ASC, r.id ASC",
+        "time": "(r.prep_time + r.cook_time) ASC",
+        "category": "c.name COLLATE NOCASE ASC, r.title COLLATE NOCASE ASC",
+    }.get(sort, "r.title COLLATE NOCASE ASC")
+    sql += f" ORDER BY {order}"
+    rows = db.execute(sql, params).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/recipe/<int:recipe_id>")
+def recipe_detail(recipe_id):
+    recipe = get_recipe(recipe_id)
+    if recipe is None:
+        return render_template("404.html"), 404
+    return render_template("detail.html", recipe=recipe)
+
+
+@app.route("/recipe/new", methods=["GET", "POST"])
+def recipe_new():
+    if request.method == "POST":
+        recipe_id, err = upsert_recipe()
+        if err:
+            return render_template(
+                "form.html", recipe=None, categories=fetch_categories(), error=err
+            ), 400
+        return redirect(url_for("recipe_detail", recipe_id=recipe_id))
+    return render_template("form.html", recipe=None, categories=fetch_categories())
+
+
+@app.route("/recipe/<int:recipe_id>/edit", methods=["GET", "POST"])
+def recipe_edit(recipe_id):
+    recipe = get_recipe(recipe_id)
+    if recipe is None:
+        return render_template("404.html"), 404
+    if request.method == "POST":
+        rid, err = upsert_recipe(recipe_id)
+        if err:
+            return render_template(
+                "form.html", recipe=recipe, categories=fetch_categories(), error=err
+            ), 400
+        return redirect(url_for("recipe_detail", recipe_id=rid))
+    return render_template("form.html", recipe=recipe, categories=fetch_categories())
+
+
+@app.route("/recipe/<int:recipe_id>/photo", methods=["POST"])
+def recipe_set_photo(recipe_id):
+    """Replace/remove a recipe's photo without touching the rest."""
+    recipe = get_recipe(recipe_id)
+    if recipe is None:
+        return jsonify({"ok": False, "error": "Recipe not found"}), 404
+    db = get_db()
+    if request.files.get("image") and request.files["image"].filename:
+        new_img = save_recipe_image(request.files["image"])
+        if new_img:
+            remove_stored_image(recipe.get("image"))
+            db.execute("UPDATE recipes SET image = ? WHERE id = ?", (new_img, recipe_id))
+            db.commit()
+            return jsonify({"ok": True, "image": new_img})
+        return jsonify({"ok": False, "error": "Unsupported image type"}), 400
+    db.execute("UPDATE recipes SET image = '' WHERE id = ?", (recipe_id,))
+    remove_stored_image(recipe.get("image"))
+    db.commit()
+    return jsonify({"ok": True, "image": ""})
+
+
+@app.route("/recipe/<int:recipe_id>/delete", methods=["POST"])
+def recipe_delete(recipe_id):
+    row = get_recipe(recipe_id) or {}
+    if not row:
+        return render_template("404.html"), 404
+    db = get_db()
+    db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+    db.commit()
+    if row.get("image"):
+        remove_stored_image(row["image"])
+    return redirect(url_for("index"))
+
+
+@app.route("/recipe/<int:recipe_id>/ingredients", methods=["POST"])
+def add_recipe_to_shopping(recipe_id):
+    """Add all ingredients of a recipe to the shopping list.
+
+    Each addition is stored as its own row so the list can show which recipe
+    contributed what. Duplicate ingredients are merged and quantities summed
+    when the list is displayed.
+    """
+    recipe = get_recipe(recipe_id)
+    if recipe is None:
+        return jsonify({"ok": False, "error": "Recipe not found"}), 404
+    db = get_db()
+    for ing in recipe["ingredients"]:
+        db.execute(
+            """INSERT INTO shopping_items (name, qty, unit, checked, category, source_recipe_id)
+               VALUES (?, ?, ?, 0, ?, ?)""",
+            (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]), recipe_id),
+        )
+    db.commit()
+    return jsonify({"ok": True, "added": len(recipe["ingredients"]), "recipes": 1})
+
+
+def _ids_from_request(data):
+    """Return a list of item ids from a JSON/form payload."""
+    if data.get("ids"):
+        ids = data["ids"] if isinstance(data["ids"], list) else [data["ids"]]
+    else:
+        ids = [data["id"]]
+    return [int(i) for i in ids if str(i).isdigit()]
+
+
+@app.route("/api/import/analyze", methods=["POST"])
+def import_analyze():
+    """Scrape a recipe URL and return a fill-ready recipe payload."""
+    data = request.get_json(silent=True) or request.form
+    url = (data.get("url") or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return jsonify({"ok": False,
+                        "error": "Enter a full recipe URL (starting with http:// or https://)."}), 400
+    try:
+        rec = scrape_recipe(url)
+    except Exception as exc:
+        return jsonify({"ok": False,
+                        "error": f"Couldn't load that page: {type(exc).__name__}."}), 422
+    if not rec:
+        return jsonify({"ok": False,
+                        "error": "No recipe data found on that page."}), 422
+
+    ingredients = []
+    for raw in rec["ingredients"][:60]:
+        parsed = parse_ingredient_text(raw)
+        if parsed:
+            name, qty, unit = parsed
+            if IMPORT_METRIC:
+                qty, unit = to_metric(qty, unit)
+            ingredients.append({"name": name, "qty": qty,
+                                "unit": unit, "is_optional": False})
+    if not ingredients:
+        return jsonify({"ok": False,
+                        "error": "No usable ingredients found on that page."}), 422
+
+    category = guess_recipe_category([i["name"] for i in ingredients])
+    prep = rec.get("prep")
+    cook = rec.get("cook")
+    total = (prep or 0) + (cook or 0)
+    difficulty = "Easy" if total <= 40 else ("Medium" if total <= 75 else "Hard")
+
+    image = fetch_image_to_uploads(_abs_url(rec.get("image"), url), referer=url)
+    if not image and rec.get("og_image"):
+        image = fetch_image_to_uploads(_abs_url(rec["og_image"], url), referer=url)
+    if not image:
+        image = placeholder_image(category)
+
+    return jsonify({"ok": True, "recipe": {
+        "title": rec["title"],
+        "category": category,
+        "difficulty": difficulty,
+        "servings": rec.get("yields") or 2,
+        "prep_time": prep or 10,
+        "cook_time": cook or 20,
+        "instructions": rec.get("instructions") or "",
+        "ingredients": ingredients,
+        "image": image,
+    }})
+
+
+@app.route("/api/shopping")
+def api_shopping():
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT s.*, r.title AS from_recipe
+        FROM shopping_items s
+        LEFT JOIN recipes r ON r.id = s.source_recipe_id
+        ORDER BY s.checked ASC, s.created_at DESC, s.id DESC
+        """
+    ).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/shopping/toggle", methods=["POST"])
+def shopping_toggle():
+    data = request.get_json(silent=True) or request.form
+    ids = _ids_from_request(data)
+    db = get_db()
+    db.executemany(
+        "UPDATE shopping_items SET checked = 1 - checked WHERE id = ?",
+        [(i,) for i in ids],
+    )
+    db.commit()
+    return jsonify({"ok": True, "toggled": len(ids)})
+
+
+@app.route("/api/shopping/delete", methods=["POST"])
+def shopping_delete():
+    data = request.get_json(silent=True) or request.form
+    ids = _ids_from_request(data)
+    db = get_db()
+    db.executemany("DELETE FROM shopping_items WHERE id = ?", [(i,) for i in ids])
+    db.commit()
+    return jsonify({"ok": True, "deleted": len(ids)})
+
+
+@app.route("/api/shopping/add", methods=["POST"])
+def shopping_add():
+    data = request.get_json(silent=True) or request.form
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "Empty item"}), 400
+    try:
+        qty = float((data.get("qty") or "") or 1)
+    except ValueError:
+        qty = 1
+    unit = (data.get("unit") or "").strip()
+    db = get_db()
+    db.execute(
+        """INSERT INTO shopping_items (name, qty, unit, checked, category, source_recipe_id)
+           VALUES (?, ?, ?, 0, ?, NULL)""",
+        (name, qty, unit, infer_category(name)),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/shopping/clear-checked", methods=["POST"])
+def shopping_clear_checked():
+    db = get_db()
+    db.execute("DELETE FROM shopping_items WHERE checked = 1")
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/shopping/clear-all", methods=["POST"])
+def shopping_clear_all():
+    db = get_db()
+    db.execute("DELETE FROM shopping_items")
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/shopping")
+def shopping():
+    return render_template("shopping.html")
+
+
+@app.route("/manifest.webmanifest")
+def manifest():
+    return app.response_class(
+        render_template("manifest.json"),
+        mimetype="application/manifest+json",
+    )
+
+
+@app.route("/sw.js")
+def service_worker():
+    return app.response_class(
+        render_template("sw.js"),
+        mimetype="application/javascript",
+    )
+
+
+@app.after_request
+def no_cache(response):
+    if request.path.startswith("/uploads/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif request.path.startswith("/static/") or request.path == "/manifest.webmanifest":
+        response.headers["Cache-Control"] = "no-cache, max-age=0"
+    elif request.path != "/sw.js":
+        response.headers["Cache-Control"] = "no-cache, max-age=0"
+    return response
+
+
+@app.context_processor
+def inject_globals():
+    return {"app_version": "1.11.0", "categories": fetch_categories(),
+            "auth_enabled": bool(APP_PASSWORD),
+            "today": date.today().strftime("%d %b %Y")}
+
+
+init_db()
+
+if __name__ == "__main__":
+    print(f"* Recipes server running:  http://0.0.0.0:{PORT}")
+    app.run(host="0.0.0.0", port=PORT, debug=False)

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Shopping list{% endblock %}
+{% block print_title %}Shopping list{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Shopping list</h1>
+  <p class="sub">Tick items off as you shop — checked items clear automatically or manually.</p>
+</section>
+
+<div class="addform card">
+  <form id="add-item-form" autocomplete="off">
+    <input id="new-name" placeholder="Item (e.g. milk)" required>
+    <input id="new-qty" type="number" step="any" min="0" placeholder="Qty">
+    <input id="new-unit" placeholder="Unit (g, ml…)">
+    <button class="btn btn-primary" type="submit">Add</button>
+  </form>
+</div>
+
+<div class="viewbar">
+  <div class="seg" role="tablist" aria-label="Group shopping list by">
+    <button class="seg-btn on" data-view="category">By type</button>
+    <button class="seg-btn" data-view="recipe">By recipe</button>
+    <button class="seg-btn" data-view="flat">Plain list</button>
+  </div>
+  <p class="hint">Same ingredients are merged and amounts added together. Tap an item to see what comes from which recipe.</p>
+</div>
+
+<div class="list-toolbar">
+  <span id="item-count" class="count"></span>
+  <div class="btn-group" id="shop-actions">
+    <button class="btn btn-ghost btn-sm" type="button" data-print>🖨 Print</button>
+    <button class="btn btn-ghost btn-sm" id="clear-checked">Clear checked</button>
+    <button class="btn btn-danger btn-sm" id="clear-all">Clear all</button>
+  </div>
+</div>
+
+<ul id="shop-list" class="shop-list card">
+  <li class="loader">Loading…</li>
+</ul>
+{% endblock %}

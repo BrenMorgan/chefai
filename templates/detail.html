@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ recipe.title }}{% endblock %}
+{% block print_title %}{{ recipe.title }}{% endblock %}
+{% block content %}
+<nav class="crumbs noselect">
+  <a href="{{ url_for('index') }}" data-link>← Recipes</a>
+  <a href="#" class="js-back hide-on-desktop" data-nav> · Back</a>
+</nav>
+
+<article class="detail card">
+  <div class="detail-head">
+    <small class="chip chip-tag">{{ recipe.category_emoji }} {{ recipe.category_name }}</small>
+    <h1>{{ recipe.title }}</h1>
+    <div class="detail-meta">
+      <span>🐔 <strong>{{ recipe.servings }}</strong> servings</span>
+      <span>⏱ <strong>{{ recipe.prep_time + recipe.cook_time }}</strong> min</span>
+      <span>📊 <strong>{{ recipe.difficulty }}</strong></span>
+    </div>
+  </div>
+
+  {% if recipe.image %}
+  <div class="detail-img">
+    <img src="{{ url_for('uploads', filename=recipe.image) }}" alt="{{ recipe.title }}">
+  </div>
+  {% endif %}
+
+  <section class="ingredients-sec">
+    <div class="sec-head">
+      <h2>Ingredients</h2>
+      <button class="btn btn-primary btn-sm" id="add-recipe"
+              data-recipe="{{ recipe.id }}" data-title="{{ recipe.title }}">+ Add all to shopping list</button>
+    </div>
+    <ul class="ingredients">
+      {% for ing in recipe['ingredients'] %}
+      <li class="{{ 'opt' if ing.is_optional }}">
+        <span class="amt">{{ '%.0f' % ing.qty if ing.qty == ing.qty|int else ing.qty }} {{ ing.unit }}</span>
+        <span class="nm">{{ ing.name }}</span>
+        {% if ing.is_optional %}<small class="opt-tag">optional</small>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section>
+    <h2>Method</h2>
+    <ol class="steps">
+      {% for step in recipe.instructions.split('\n') if step.strip() %}
+      <li>{{ step }}</li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <div class="detail-actions">
+    <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>
+    <a class="btn btn-ghost" href="{{ url_for('recipe_edit', recipe_id=recipe.id) }}" data-link>✎ Edit</a>
+    <form method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}"
+          onsubmit="return confirm('Delete “{{ recipe.title }}”? This cannot be undone.');">
+      <button class="btn btn-danger" type="submit">🗑 Delete</button>
+    </form>
+  </div>
+</article>
+
+<div id="toast-target"></div>
+{% endblock %}
