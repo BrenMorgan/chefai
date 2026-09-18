@@ -24,7 +24,7 @@
   </div>
 
   <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark">🛒</span><span>Chefai</span></a>
+    <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark">🛒</span><span>Chefai</span><span class="ver-badge">V {{ app_version }}</span></a>
     <button class="btn topmenubtn" id="topmenu-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Menu">&#9776;</button>
     <div class="topmenu" id="topmenu" hidden>
       {% if request.endpoint != 'shopping' %}<a class="topmenu-add" href="{{ url_for('recipe_new') }}" data-link>+ Add</a>{% endif %}

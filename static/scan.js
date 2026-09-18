@@ -248,6 +248,7 @@ async function readPrice(auto) {
     }
     const c0conf = (cands[0] && cands[0].conf) || 0;
     if (c0conf < 4.5) {
+      reportBadOcr('scan', (current && current.name) || '', lastRawOcrText, lastRawOcrChips);
       setStatus('Low-confidence price read (' + c0conf + '/10) — tap a chip to confirm, rather than trust a shaky 0/3 read.');
       return;
     }
