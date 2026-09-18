@@ -64,6 +64,43 @@ def test_shopping_check_state(client):
     assert [i for i in items if i["id"] == sid][0]["checked"] == 0
 
 
+def test_shopping_price_set(client):
+    login(client)
+    client.post("/api/shopping/add", json={"name": "honey", "qty": 2, "price": 4.5})
+    items = client.get("/api/shopping").get_json()
+    hid = [i for i in items if i["name"] == "honey"][0]["id"]
+
+    # Manual price is the row TOTAL; it is distributed across the item's qty.
+    r = client.post("/api/shopping/price", json={"ids": [hid], "price": 6.25})
+    assert r.get_json() == {"ok": True, "updated": 1}
+    row = [i for i in client.get("/api/shopping").get_json() if i["id"] == hid][0]
+    assert row["price"] == pytest.approx(3.125)
+    assert row["qty"] * row["price"] == pytest.approx(6.25)
+
+    r = client.post("/api/shopping/price", json={"ids": [hid], "price": None})
+    assert r.get_json()["ok"] is True
+    row = [i for i in client.get("/api/shopping").get_json() if i["id"] == hid][0]
+    assert row["price"] is None
+
+    r = client.post("/api/shopping/price", json={"ids": [hid]})
+    assert r.status_code == 400
+
+
+def test_shopping_price_group_distribution(client):
+    login(client)
+    client.post("/api/shopping/add", json={"name": "flour", "qty": 2})
+    client.post("/api/shopping/add", json={"name": "flour", "qty": 1})
+    items = client.get("/api/shopping").get_json()
+    fids = [i["id"] for i in items if i["name"] == "flour"]
+    assert len(fids) == 2
+
+    r = client.post("/api/shopping/price", json={"ids": fids, "price": 12})
+    assert r.get_json()["updated"] == 2
+    parts = [i for i in client.get("/api/shopping").get_json() if i["id"] in fids]
+    assert parts[0]["price"] == pytest.approx(4)
+    assert sum(i["price"] * (i["qty"] or 1) for i in parts) == pytest.approx(12)
+
+
 def test_parse_and_metric():
     name, qty, unit = appmod.parse_ingredient_text("2 lbs ground beef")
     assert name == "ground beef"

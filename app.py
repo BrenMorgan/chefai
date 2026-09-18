@@ -1539,6 +1539,37 @@ def shopping_delete():
     return jsonify({"ok": True, "deleted": len(ids)})
 
 
+@app.route("/api/shopping/price", methods=["POST"])
+def shopping_price():
+    data = request.get_json(silent=True) or request.form
+    ids = _ids_from_request(data)
+    if "price" not in data:
+        return jsonify({"ok": False, "error": "Missing price"}), 400
+    amount = _to_price(data.get("price"))
+    db = get_db()
+    if not ids:
+        return jsonify({"ok": True, "updated": 0})
+    if amount is None:
+        db.executemany(
+            "UPDATE shopping_items SET price = ? WHERE id = ?",
+            [(None, i) for i in ids],
+        )
+        db.commit()
+        return jsonify({"ok": True, "updated": len(ids)})
+    ph = ",".join("?" * len(ids))
+    rows = db.execute(
+        f"SELECT id, qty FROM shopping_items WHERE id IN ({ph})", ids
+    ).fetchall()
+    total_qty = sum((r["qty"] or 1) for r in rows)
+    per = round(amount / total_qty, 6) if total_qty > 0 else amount
+    db.executemany(
+        "UPDATE shopping_items SET price = ? WHERE id = ?",
+        [(per, i) for i in ids],
+    )
+    db.commit()
+    return jsonify({"ok": True, "updated": len(ids)})
+
+
 @app.route("/api/shopping/add", methods=["POST"])
 def shopping_add():
     data = request.get_json(silent=True) or request.form

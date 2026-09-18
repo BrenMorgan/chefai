@@ -255,10 +255,15 @@ if (document.getElementById('shop-list')) {
 
     const rowPrice = sumPrice(g.parts);
     if (rowPrice !== null) {
-      const pr = el('span', 'price', money(rowPrice));
-      pr.title = 'Estimated trolley value (from scanned prices)';
+      const pr = el('span', 'price editable', money(rowPrice));
+      pr.title = 'Estimated trolley value — tap to edit price';
+      pr.addEventListener('click', (e) => { e.stopPropagation(); openPriceSheet(g); });
       nm.appendChild(pr);
     }
+
+    const priceBtn = el('button', 'inv-btn pricebtn', '$');
+    priceBtn.title = 'Set a price manually';
+    priceBtn.addEventListener('click', (e) => { e.stopPropagation(); openPriceSheet(g); });
 
     const scanBn = el('button', 'inv-btn scanrow', g.allChecked ? '↻' : '📷');
     scanBn.title = g.allChecked ? 'Rescan (undo and scan again)' : 'Scan to tick off';
@@ -300,6 +305,7 @@ if (document.getElementById('shop-list')) {
     li.appendChild(qty);
     li.appendChild(nm);
     li.appendChild(scanBn);
+    if (rowPrice === null) li.appendChild(priceBtn);
     li.appendChild(expand);
     li.appendChild(del);
     li.appendChild(detail);
@@ -320,6 +326,16 @@ if (document.getElementById('shop-list')) {
         if (totalEl && total !== null) {
           totalEl.hidden = false;
           totalEl.textContent = `≈ ${money(total)} in trolley`;
+        }
+        const floatEl = document.getElementById('float-total');
+        const floatAmt = document.getElementById('float-amount');
+        if (floatEl && floatAmt) {
+          if (total !== null) {
+            floatEl.hidden = false;
+            floatAmt.textContent = money(total);
+          } else {
+            floatEl.hidden = true;
+          }
         }
 
         listEl.innerHTML = '';
@@ -371,6 +387,55 @@ if (document.getElementById('shop-list')) {
     post('/api/shopping/clear-all').then(load).catch(() => toast('Failed'));
   });
 
+  /* ================= Draggable float total ================= */
+  (function () {
+    const F = document.getElementById('float-total');
+    if (!F) return;
+    let sx = 0, sy = 0, ox = 0, oy = 0, moved = false, dragging = false;
+    F.addEventListener('pointerdown', (e) => {
+      dragging = true; moved = false;
+      sx = e.clientX; sy = e.clientY;
+      const r = F.getBoundingClientRect();
+      ox = r.left; oy = r.top;
+      F.setPointerCapture(e.pointerId);
+      F.classList.add('dragging');
+    });
+    F.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (!moved && Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+      if (!moved) return;
+      const w = F.offsetWidth, h = F.offsetHeight;
+      const x = Math.min(Math.max(ox + dx, 4), innerWidth - w - 4);
+      const y = Math.min(Math.max(oy + dy, 4), innerHeight - h - 4);
+      F.style.left = x + 'px';
+      F.style.top = y + 'px';
+      F.style.right = 'auto';
+      F.style.bottom = 'auto';
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      F.classList.remove('dragging');
+      if (moved) {
+        try {
+          localStorage.setItem('shop_float_total', JSON.stringify({ left: F.style.left, top: F.style.top }));
+        } catch (err) { /* ignore storage errors */ }
+      }
+    };
+    F.addEventListener('pointerup', endDrag);
+    F.addEventListener('pointercancel', endDrag);
+    try {
+      const p = JSON.parse(localStorage.getItem('shop_float_total') || 'null');
+      if (p && p.left && p.top) {
+        F.style.left = p.left;
+        F.style.top = p.top;
+        F.style.right = 'auto';
+        F.style.bottom = 'auto';
+      }
+    } catch (err) { /* ignore storage errors */ }
+  })();
+
   /* ================= Scan-to-tick-off ================= */
 
   const scanSheet = document.getElementById('scan-sheet');
@@ -390,6 +455,10 @@ if (document.getElementById('shop-list')) {
           scanClose = document.getElementById('scan-close'),
           scanCode = document.getElementById('scan-code'),
           scanCodeGo = document.getElementById('scan-code-go');
+
+    const scanPriceWrap = document.getElementById('scan-price'),
+          scanPriceMsg = document.getElementById('scan-price-msg'),
+          scanPriceChips = document.getElementById('scan-price-chips');
 
     const STOPWORDS = new Set(['a', 'an', 'the', 'and', 'or', 'for', 'with', 'plus', 'no', 'new', 'of']);
     const toks = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ')
@@ -415,6 +484,159 @@ if (document.getElementById('shop-list')) {
       scanLast = null;
       scanCode.value = '';
     };
+
+    /* shelf-tag price OCR on the tick-off camera */
+    let scanWorker = null, scanOcrBusy = false, scanOcrTimer = 0;
+    let scanPriceBest = null, scanPriceSaved = false;
+    const scanSetPriceMsg = (m) => { if (scanPriceMsg) scanPriceMsg.textContent = m; };
+
+    function scanLoadTesseract() {
+      return new Promise((resolve, reject) => {
+        if (window.Tesseract) { resolve(window.Tesseract); return; }
+        const s = document.createElement('script');
+        s.src = '/static/vendor/tesseract.min.js';
+        s.onload = () => resolve(window.Tesseract);
+        s.onerror = () => reject(new Error('tesseract failed to load'));
+        document.head.appendChild(s);
+      });
+    }
+
+    async function scanEnsureWorker() {
+      if (scanWorker) return scanWorker;
+      scanSetPriceMsg('Loading price reader…');
+      try {
+        const T = await scanLoadTesseract();
+        scanWorker = await T.createWorker('eng', 1, {
+          workerPath: '/static/vendor/worker.min.js',
+          corePath: '/static/vendor/',
+          langPath: '/static/vendor/tessdata',
+          gzip: true,
+        });
+        scanSetPriceMsg('Price reader ready');
+        toast('Price reader ready');
+      } catch (e) {
+        scanWorker = null;
+        scanSetPriceMsg('Price reader unavailable');
+        toast('Price reader unavailable — use $ to type it');
+      }
+      return scanWorker;
+    }
+
+    function scanGrab() {
+      const vw = scanV.videoWidth, vh = scanV.videoHeight;
+      if (!vw || !vh) return null;
+      const cw = Math.round(vw * 0.86), ch = Math.round(vh * 0.62);
+      const sx = Math.round((vw - cw) / 2), sy = Math.round(vh * 0.17);
+      const scale = Math.min(1.8, 1400 / cw);
+      const w = Math.round(cw * scale), h = Math.round(ch * scale);
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(scanV, sx, sy, cw, ch, 0, 0, w, h);
+      const img = ctx.getImageData(0, 0, w, h);
+      const px = img.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        const v = l > 130 ? 255 : 0;
+        px[i] = px[i + 1] = px[i + 2] = v;
+      }
+      return cv.toDataURL('image/png');
+    }
+
+    function scanPriceCandidates(text) {
+      const norm = String(text || '')
+        .replace(/(?<=\d)\s*[|Il]\s*(?=\d)/g, '.')
+        .replace(/(\d),(\d{2})(?!\d)/g, '$1.$2');
+      const unitAfter = (s) => /^\s*(%|\/|per\b|kg\b|g\b|ml\b|l\b|ea\b|each\b|unit\b|pk\b|pack\b|for\b|off\b|save\b|was\b|now\b)/i.test(s);
+      const out = [];
+      const re = /\$\s?(\d{1,4}(?:\.\d{1,2})?)|(\d{1,4}\.\d{2})/g;
+      let m;
+      while ((m = re.exec(norm))) {
+        const raw = m[0];
+        const v = parseFloat(raw.replace('$', '').trim());
+        if (!isFinite(v) || v < 0.05 || v > 999) continue;
+        if (unitAfter(norm.slice(m.index + raw.length))) continue;
+        const rounded = Math.round(v * 100) / 100;
+        if (out.indexOf(rounded) === -1) out.push(rounded);
+      }
+      const split = norm.match(/\$\s?(\d{1,3})\s+(\d{2})(?!\d)/);
+      if (split) {
+        const v = parseInt(split[1], 10) + parseInt(split[2], 10) / 100;
+        if (out.indexOf(v) === -1) out.unshift(v);
+      }
+      return out.slice(0, 3);
+    }
+
+    function scanRenderPriceChips(vals) {
+      scanPriceBest = vals[0];
+      scanPriceChips.innerHTML = '';
+      scanPriceWrap.hidden = false;
+      vals.forEach((v) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip';
+        b.textContent = scanMoney(v);
+        b.addEventListener('click', async () => {
+          const t = scanTarget;
+          if (!t) return;
+          try {
+            await post('/api/shopping/price', { ids: t.ids, price: v });
+            Array.from(scanPriceChips.children).forEach((c) => c.classList.remove('on'));
+            b.classList.add('on');
+            scanPriceSaved = true;
+            scanSetPriceMsg('Price saved ✓');
+            toast('Price ' + scanMoney(v) + ' saved');
+          } catch (e) { scanSetPriceMsg('Could not save price'); }
+        });
+        scanPriceChips.appendChild(b);
+      });
+    }
+
+    async function scanPriceCycle() {
+      scanOcrTimer = 0;
+      if (scanSheet.hidden) return;
+      if (!scanOcrBusy && scanTarget && scanV.srcObject && scanV.videoWidth) {
+        scanOcrBusy = true;
+        try {
+          const w = await scanEnsureWorker();
+          if (w && !scanSheet.hidden) {
+            const url = scanGrab();
+            if (url) {
+              const { data } = await w.recognize(url, {}, { text: true, blocks: true });
+              const vals = scanPriceCandidates(data && data.text);
+              if (vals.length) {
+                scanRenderPriceChips(vals);
+                scanSetPriceMsg('Tap a price to save it to this item');
+              } else {
+                scanSetPriceMsg('Hold the shelf tag steady…');
+              }
+            }
+          }
+        } catch (e) {
+          scanSetPriceMsg('Price reader error');
+        } finally {
+          scanOcrBusy = false;
+        }
+      }
+      if (!scanSheet.hidden) scanOcrTimer = setTimeout(scanPriceCycle, 3000);
+    }
+
+    function scanStartPrice() {
+      scanPriceBest = null;
+      scanPriceSaved = false;
+      scanPriceWrap.hidden = true;
+      scanPriceChips.innerHTML = '';
+      scanSetPriceMsg('Loading price reader… (first time takes a few seconds)');
+      toast('Loading price reader…');
+      if (!scanOcrTimer) scanOcrTimer = setTimeout(scanPriceCycle, 2500);
+    }
+    function scanStopPrice() {
+      if (scanOcrTimer) { clearTimeout(scanOcrTimer); scanOcrTimer = 0; }
+      scanOcrBusy = false;
+      scanPriceWrap.hidden = true;
+      scanPriceChips.innerHTML = '';
+      scanSetPriceMsg('');
+    }
 
     async function startScanCam() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -489,10 +711,12 @@ if (document.getElementById('shop-list')) {
       scanSub.textContent = g.display;
       scanReset();
       scanSheet.hidden = false;
+      scanStartPrice();
       startScanCam();
     }
 
     function closeScan() {
+      scanStopPrice();
       scanStopCam();
       scanTarget = null;
       scanSheet.hidden = true;
@@ -501,6 +725,9 @@ if (document.getElementById('shop-list')) {
     scanDone.addEventListener('click', async () => {
       const t = scanTarget;
       if (!t) return;
+      if (scanPriceBest != null && !scanPriceSaved) {
+        try { await post('/api/shopping/price', { ids: t.ids, price: scanPriceBest }); } catch (e) { /* ignore */ }
+      }
       try {
         await post('/api/shopping/toggle', { ids: t.ids, checked: true });
         toast(`Got ${t.name} ✓`);
@@ -524,6 +751,61 @@ if (document.getElementById('shop-list')) {
       else scanSetMsg('A barcode is 8–14 digits.');
     });
     scanCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') scanCodeGo.click(); });
+  }
+
+  /* ================= Manual price ================= */
+
+  const priceSheet = document.getElementById('price-sheet');
+  let priceTarget = null;
+
+  function openPriceSheet(g) {
+    priceTarget = { ids: g.ids, name: g.display };
+    document.getElementById('price-title').textContent = 'Set price';
+    document.getElementById('price-sub').textContent = g.display;
+    const priceInput = document.getElementById('price-input');
+    const cur = sumPrice(g.parts);
+    priceInput.value = cur !== null ? cur : '';
+    priceSheet.hidden = false;
+    priceInput.focus();
+  }
+
+  function closePriceSheet() {
+    priceSheet.hidden = true;
+    priceTarget = null;
+  }
+
+  if (priceSheet) {
+    const priceInput = document.getElementById('price-input');
+    const priceSave = document.getElementById('price-save');
+    document.getElementById('price-save').addEventListener('click', async () => {
+      const t = priceTarget;
+      if (!t) return;
+      const raw = priceInput.value.trim();
+      let val = null;
+      if (raw) {
+        const p = parseFloat(raw.replace(/[$,\s]/g, ''));
+        if (!isFinite(p) || p < 0) { toast('Enter a price like 2.50'); return; }
+        val = Math.round(p * 100) / 100;
+      }
+      try {
+        await post('/api/shopping/price', { ids: t.ids, price: val });
+      } catch (e) { toast('Could not save price.'); return; }
+      closePriceSheet();
+      load();
+    });
+    document.getElementById('price-clear').addEventListener('click', async () => {
+      const t = priceTarget;
+      if (!t) return;
+      try {
+        await post('/api/shopping/price', { ids: t.ids, price: null });
+      } catch (e) { toast('Could not clear price.'); return; }
+      closePriceSheet();
+      load();
+    });
+    document.getElementById('price-cancel').addEventListener('click', closePriceSheet);
+    document.getElementById('price-x').addEventListener('click', closePriceSheet);
+    priceSheet.addEventListener('click', (e) => { if (e.target === priceSheet) closePriceSheet(); });
+    priceInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') priceSave.click(); });
   }
 
   load();

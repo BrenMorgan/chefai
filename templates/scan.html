@@ -3,7 +3,7 @@
 {% block content %}
 <section class="hero">
   <h1>Scan trolley items</h1>
-  <p class="sub">Point the camera at a barcode, then read the shelf-price tag. Everything happens <strong>on your phone</strong> — no photo is saved or uploaded.</p>
+  <p class="sub">Point the camera at a shelf-price tag — the price is read automatically. A barcode just names the item. Everything happens <strong>on your phone</strong> — no photo is saved or uploaded.</p>
 </section>
 
 <div class="card">
@@ -16,6 +16,7 @@
   <div class="scan-actions">
     <button class="btn btn-primary" id="start-scan">📷 Start camera</button>
     <span id="ocr-status" class="ocr-status"></span>
+    <span id="ocr-dbg" class="ocr-dbg"></span>
   </div>
 
   <div class="manual-row">
@@ -32,6 +33,10 @@
       <p id="prod-brand" class="prod-brand"></p>
       <p id="prod-code" class="prod-code"></p>
     </div>
+  </div>
+
+  <div id="p-name-wrap" class="prod-name-wrap" hidden>
+    <input id="p-name" placeholder="Item name (no barcode)">
   </div>
 
   <div class="price-row">

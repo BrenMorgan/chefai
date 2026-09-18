@@ -40,6 +40,10 @@
   <li class="loader">Loading…</li>
 </ul>
 
+<div id="float-total" class="float-total" hidden title="Trolley total — drag to move">
+  <span id="float-amount" class="ft-amount"></span>
+</div>
+
 <div id="scan-sheet" class="sheet" hidden>
   <div class="sheet-panel">
     <div class="sheet-head">
@@ -53,6 +57,11 @@
     <div class="scan-pane card">
       <video id="scan-video" playsinline muted></video>
       <p id="scan-msg" class="scan-status">Point the camera at the barcode.</p>
+    </div>
+
+    <div id="scan-price" class="scan-price" hidden>
+      <span id="scan-price-msg" class="scan-price-msg"></span>
+      <div id="scan-price-chips" class="chips"></div>
     </div>
 
     <div id="scan-result" class="scan-result" hidden>
@@ -74,6 +83,27 @@
     <div class="manual-row">
       <input id="scan-code" inputmode="numeric" placeholder="Or type a barcode…">
       <button id="scan-code-go" class="btn btn-ghost" type="button">Go</button>
+    </div>
+  </div>
+</div>
+
+<div id="price-sheet" class="sheet" hidden>
+  <div class="sheet-panel">
+    <div class="sheet-head">
+      <div>
+        <h3 id="price-title">Set price</h3>
+        <p id="price-sub" class="sheet-sub"></p>
+      </div>
+      <button id="price-x" class="sheet-x" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="manual-row price-row">
+      <span class="price-cur">$</span>
+      <input id="price-input" inputmode="decimal" placeholder="What this costs, e.g. 12.00">
+    </div>
+    <div class="scan-prod-actions">
+      <button id="price-save" class="btn btn-primary" type="button">Save price</button>
+      <button id="price-clear" class="btn btn-ghost" type="button">Clear</button>
+      <button id="price-cancel" class="btn btn-ghost" type="button">Cancel</button>
     </div>
   </div>
 </div>
