@@ -488,6 +488,28 @@ if (document.getElementById('shop-list')) {
     /* shelf-tag price OCR on the tick-off camera */
     let scanWorker = null, scanOcrBusy = false, scanOcrTimer = 0;
     let scanPriceBest = null, scanPriceSaved = false;
+    let scanOcrRawText = '', scanOcrRawChips = [];
+    /* Report a bad tick-sheet price read — sends only the raw OCR text
+       (never a photo) to the server's reports/ file for debugging. */
+    const scanReportBadRead = async () => {
+      if (!scanOcrRawText && !scanOcrRawChips.length) {
+        if (scanSetPriceMsg) scanSetPriceMsg('Nothing OCRed yet — hold the tag steady first.');
+        return;
+      }
+      try {
+        await post('/api/ocr/report', {
+          page: 'tick',
+          target: (scanTarget && scanTarget.name) || '',
+          raw: String(scanOcrRawText).slice(0, 2000),
+          chips: scanOcrRawChips.slice(0, 5),
+        });
+        if (scanSetPriceMsg) scanSetPriceMsg('Reported — thanks 👍 (text only)');
+      } catch (e) {
+        if (scanSetPriceMsg) scanSetPriceMsg('Could not send report');
+      }
+    };
+    const scanReportBtn = document.getElementById('scan-report');
+    if (scanReportBtn) scanReportBtn.addEventListener('click', scanReportBadRead);
     const scanSetPriceMsg = (m) => { if (scanPriceMsg) scanPriceMsg.textContent = m; };
 
     function scanLoadTesseract() {
@@ -603,7 +625,8 @@ if (document.getElementById('shop-list')) {
             const url = scanGrab();
             if (url) {
               const { data } = await w.recognize(url, {}, { text: true, blocks: true });
-              const vals = scanPriceCandidates(data && data.text);
+              scanOcrRawText = (data && data.text) || '';
+              const vals = scanPriceCandidates(scanOcrRawText);
               if (vals.length) {
                 scanRenderPriceChips(vals);
                 scanSetPriceMsg('Tap a price to save it to this item');

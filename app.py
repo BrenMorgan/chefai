@@ -1539,6 +1539,36 @@ def shopping_delete():
     return jsonify({"ok": True, "deleted": len(ids)})
 
 
+@app.route("/api/ocr/report", methods=["POST"])
+def ocr_report():
+    """Append a text-only OCR report (raw string + chips + page + target) to a
+    JSONL file in the app dir. No image is ever uploaded — the "price-tag
+    photo never leaves the phone" rule stays intact. Used to debug bad reads
+    without the user having to copy text off the phone."""
+    data = request.get_json(silent=True) or request.form
+    page = str(data.get("page") or "").strip()[:40]
+    target = str(data.get("target") or "").strip()[:120]
+    raw = str(data.get("raw") or "").strip()[:2000]
+    chips = data.get("chips") or []
+    if not isinstance(chips, list):
+        chips = []
+    chips = [float(c) if isinstance(c, (int, float)) else c for c in chips[:5]]
+    if not raw and not chips:
+        return jsonify({"ok": False, "error": "nothing to report"}), 400
+    dir_path = BASE_DIR / "reports"
+    dir_path.mkdir(exist_ok=True)
+    line = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "page": page,
+        "target": target,
+        "raw": raw[:2000],
+        "chips": chips,
+    }
+    with open(dir_path / "ocr.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    return jsonify({"ok": True})
+
+
 @app.route("/api/shopping/price", methods=["POST"])
 def shopping_price():
     data = request.get_json(silent=True) or request.form
@@ -1730,7 +1760,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.0", "categories": fetch_categories(),
+    return {"app_version": "1.13.1", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

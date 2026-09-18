@@ -18,6 +18,35 @@ const ocrDbg = document.getElementById('ocr-dbg');
 let stream = null, detector = null, worker = null, lastCode = null;
 let current = { code: null, name: '', brand: '', image: '', added: 0 };
 let ocrBusy = false, lookedUpAt = 0;
+let lastRawOcrText = '', lastRawOcrChips = [];
+
+function reportBadOcr(page, target, raw, chips) {
+  const body = { page, target, raw: String(raw || '').slice(0, 500), chips: (chips || []).slice(0, 5) };
+  return fetch('/api/ocr/report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+}
+
+function unobtrusiveReportBtn(container) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'link-btn';
+  b.textContent = '📤 report';
+  b.title = 'Send raw OCR text + parsed prices to Ben (text only — no photo ever leaves this phone)';
+  b.addEventListener('click', async () => {
+    const raw = lastRawOcrText, chips = lastRawOcrChips;
+    if (!raw && !chips.length) { toast('Nothing OCRed yet…'); return; }
+    const body = { page: 'scan', target: current.name, raw, chips };
+    try { await reportBadOcr('scan', body.target, raw, chips); toast('Reported — thanks 👍'); }
+    catch (e) { toast('Could not report'); }
+  });
+  if (container) container.appendChild(b);
+  return b;
+}
+let rawOcrText = '', ocrRawChips = [];
+let lastOcrRawText = '', lastOcrCands = [];
 
 function setStatus(msg) { statusEl.textContent = msg; }
 function toast(msg) {
@@ -199,8 +228,11 @@ async function readPrice(auto) {
     ocrStartTs = performance.now();
     const { data } = await w.recognize(frame.toDataURL('image/png'), {}, { text: true, blocks: true });
     const dt = Math.round(performance.now() - ocrStartTs);
-    const short = (data.text || '').replace(/\s+/g, ' ').trim();
-    const cands = pickCandidates(data);
+      const short = (data.text || '').replace(/\s+/g, ' ').trim();
+      lastRawOcrText = short;
+      lastRawOcrChips = [];
+      const cands = pickCandidates(data);
+      lastRawOcrChips = cands.map((c) => c.value);
     if (ocrDbg) ocrDbg.textContent = 'OCR #' + (++ocrCycles) + ' ' + dt + 'ms "' + (short.slice(0, 40) || (data && data.blocks ? '∅ no text' : '∅ no blocks')) + '" → ' + cands.length + ' price(s)';
     if (!cands.length) {
       chipsEl.hidden = true;
@@ -344,6 +376,12 @@ trolleyAdd.addEventListener('click', async () => {
 });
 
 readPriceBtn.addEventListener('click', readPrice);
+  const ocrReportBtn = document.getElementById('ocr-report');
+  if (ocrReportBtn) ocrReportBtn.addEventListener('click', () => {
+    reportBadOcr('scan', (current && current.name) || '', lastRawOcrText, lastRawOcrChips)
+      .then(() => toast('Reported — thanks 👍'))
+      .catch(() => toast('Could not send report'));
+  });
 
 /* ---------------- manual / loose items ---------------- */
 

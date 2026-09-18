@@ -16,3 +16,5 @@ uploads/
 # Editors / OS
 .DS_Store
 *.swp
+# OCR debug reports (never committed)
+reports/

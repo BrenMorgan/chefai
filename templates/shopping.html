@@ -59,10 +59,14 @@
       <p id="scan-msg" class="scan-status">Point the camera at the barcode.</p>
     </div>
 
-    <div id="scan-price" class="scan-price" hidden>
-      <span id="scan-price-msg" class="scan-price-msg"></span>
-      <div id="scan-price-chips" class="chips"></div>
-    </div>
+      <div id="scan-price" class="scan-price" hidden>
+        <span id="scan-price-msg" class="scan-price-msg"></span>
+        <div id="scan-price-chips" class="chips"></div>
+        <div class="ocr-report-row">
+          <button class="btn btn-ghost btn-xs" id="scan-report" type="button" hidden>📤 Report a bad price read</button>
+          <span class="ocr-report-note">Sends only the raw text the camera read — never a photo.</span>
+        </div>
+      </div>
 
     <div id="scan-result" class="scan-result" hidden>
       <div class="scan-prod card">
