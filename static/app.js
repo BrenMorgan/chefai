@@ -214,7 +214,8 @@ if (document.getElementById('shop-list')) {
 
   function groupRows(rows) {
     const order = view === 'recipe' ? [] : CAT_ORDER.filter((c) => rows.some((r) => r.group === c));
-    order.push(...rows.filter((r) => !order.includes(r.group)).map((r) => r.group));
+    const rest = rows.map((r) => r.group).filter((g) => !order.includes(g));
+    order.push(...rest.filter((g, i) => rest.indexOf(g) === i));
     return order
       .map((cat) => ({
         cat,
@@ -251,7 +252,6 @@ if (document.getElementById('shop-list')) {
       t.textContent = `${g.ids.length}×${g.repeated ? '' : ' merged'}`;
       nm.appendChild(t);
     }
-    nm.appendChild(el('small', 'src', `from ${[...g.seen].filter(Boolean).join(', ') || 'your list'}`));
 
     const rowPrice = sumPrice(g.parts);
     if (rowPrice !== null) {
@@ -282,7 +282,7 @@ if (document.getElementById('shop-list')) {
       detail.appendChild(row);
     });
     li.addEventListener('click', (e) => {
-      if (e.target.closest('.del, .expand, .scanrow, input')) return;
+      if (e.target.closest('.del, .expand, .scanrow, input, .menubtn, .row-menu')) return;
       cb.click();
     });
 
@@ -301,13 +301,26 @@ if (document.getElementById('shop-list')) {
       li.classList.toggle('open');
     });
 
+    const menuBn = el('button', 'inv-btn menubtn', '⋮');
+    menuBn.title = 'Item actions';
+    const menu = el('div', 'row-menu');
+    menu.hidden = true;
+    menuBn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.hidden = !menu.hidden;
+    });
+    menu.addEventListener('click', () => { menu.hidden = true; }, true);
+
+    if (rowPrice === null) menu.appendChild(priceBtn);
+    menu.appendChild(expand);
+    menu.appendChild(del);
+
     li.appendChild(cb);
     li.appendChild(qty);
     li.appendChild(nm);
     li.appendChild(scanBn);
-    if (rowPrice === null) li.appendChild(priceBtn);
-    li.appendChild(expand);
-    li.appendChild(del);
+    li.appendChild(menuBn);
+    li.appendChild(menu);
     li.appendChild(detail);
     return li;
   }

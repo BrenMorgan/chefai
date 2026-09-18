@@ -68,6 +68,39 @@ a:hover { text-decoration: underline; }
 
 .add-btn { margin-left: 4px; }
 
+/* ---------- Topbar hamburger dropdown ---------- */
+.topmenubtn {
+  margin-left: auto;
+  display: grid; place-items: center;
+  width: 36px; height: 36px; padding: 0;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--text);
+  font-size: 1.05rem; cursor: pointer;
+}
+.topmenubtn:hover { border-color: var(--accent); color: var(--accent); }
+.topmenubtn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.topmenu {
+  position: absolute;
+  top: calc(100% + 6px); right: 12px;
+  z-index: 60;
+  min-width: 168px;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.topmenu[hidden] { display: none !important; }
+.topmenu a {
+  padding: 9px 12px; border-radius: 10px;
+  color: var(--text); font-weight: 600; font-size: .93rem;
+  white-space: nowrap;
+}
+.topmenu a:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+.topmenu a.active { background: var(--accent-soft); color: var(--accent); }
+.topmenu .topmenu-add { color: var(--accent); font-weight: 700; }
+
 /* ---------- Buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -338,6 +371,33 @@ textarea { resize: vertical; min-height: 140px; }
   border-top: 1px dashed var(--border); margin-top: 6px; padding: 6px 4px 2px;
 }
 .shop-list li.mrow.open .breakdown { display: block; }
+.row-menu[hidden] { display: none !important; }
+.row-menu {
+  position: absolute;
+  top: 44px;
+  right: 6px;
+  z-index: 35;
+  min-width: 128px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid rgba(233, 100, 58, .35);
+  border-radius: 12px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .5);
+}
+.row-menu .del, .row-menu .expand, .row-menu .pricebtn {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: .85rem;
+}
+.row-menu .del:hover { color: var(--danger); }
+.row-menu .pricebtn:hover, .row-menu .expand:hover { color: var(--accent); }
 .breakdown .brow {
   color: var(--text-dim); font-size: .83rem; padding: 3px 0;
 }
@@ -659,7 +719,7 @@ textarea { resize: vertical; min-height: 140px; }
 .scan-price { display: block; margin-top: 6px; }
 .scan-price-msg { color: #8a857a; font-size: .78rem; }
 .prod-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.total { color: #e9a263; font-weight: 700; font-size: .95rem; }
+.total { color: #62d284; font-weight: 700; font-size: .95rem; }
 .price { margin-left: 8px; color: #e9a263; font-weight: 600; font-size: .8rem; white-space: nowrap; }
 @media print {
   .price, .total { display: none !important; }
@@ -678,7 +738,7 @@ textarea { resize: vertical; min-height: 140px; }
   gap: 6px;
   padding: 8px 14px;
   background: var(--card);
-  border: 1px solid rgba(233, 100, 58, .55);
+  border: 1px solid rgba(98, 216, 116, .65);
   border-radius: 999px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
   cursor: grab;
@@ -689,7 +749,7 @@ textarea { resize: vertical; min-height: 140px; }
   letter-spacing: .2px;
 }
 .float-total.dragging { cursor: grabbing; }
-.ft-amount { color: var(--accent); font-variant-numeric: tabular-nums; }
+.ft-amount { color: #62d284; font-variant-numeric: tabular-nums; }
 .sheet[hidden] { display: none; }
 .sheet {
   position: fixed;

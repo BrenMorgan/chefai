@@ -25,15 +25,14 @@
 
   <header class="topbar">
     <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark">🛒</span><span>Chefai</span></a>
-    <nav class="nav">
+    <button class="btn topmenubtn" id="topmenu-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Menu">&#9776;</button>
+    <div class="topmenu" id="topmenu" hidden>
+      {% if request.endpoint != 'shopping' %}<a class="topmenu-add" href="{{ url_for('recipe_new') }}" data-link>+ Add</a>{% endif %}
       <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' }}" data-link>Recipes</a>
       <a href="{{ url_for('shopping') }}" class="{{ 'active' if request.endpoint == 'shopping' }}" data-link>Shopping</a>
       <a href="{{ url_for('scan') }}" class="{{ 'active' if request.endpoint == 'scan' }}" data-link>Scan</a>
-    </nav>
-    <a class="btn btn-primary add-btn" href="{{ url_for('recipe_new') }}" data-link>+ Add</a>
-    {% if auth_enabled %}
-    <a class="btn btn-ghost logout-btn" href="{{ url_for('logout') }}">Log out</a>
-    {% endif %}
+      {% if auth_enabled %}<a href="{{ url_for('logout') }}">Log out</a>{% endif %}
+    </div>
   </header>
 
   <main class="wrap">
@@ -44,6 +43,15 @@
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   {% block scripts %}{% endblock %}
   <script>
+    (function () {
+      const btn = document.getElementById('topmenu-btn');
+      const menu = document.getElementById('topmenu');
+      if (btn && menu) {
+        btn.addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+        document.addEventListener('click', (e) => { if (!e.target.closest('#topmenu, #topmenu-btn')) menu.hidden = true; });
+        menu.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => { menu.hidden = true; }));
+      }
+    })();
     if ('serviceWorker' in navigator) {
       try { navigator.serviceWorker.register('{{ url_for('service_worker') }}'); } catch (e) {}
     }

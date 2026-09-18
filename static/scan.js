@@ -246,6 +246,16 @@ async function readPrice(auto) {
       setStatus('Tap a chip to change the price.');
       return;
     }
+    const c0conf = (cands[0] && cands[0].conf) || 0;
+    if (c0conf < 4.5) {
+      setStatus('Low-confidence price read (' + c0conf + '/10) — tap a chip to confirm, rather than trust a shaky 0/3 read.');
+      return;
+    }
+    const c0c = cands[0].conf || 0;
+    if (c0c < 4.5) {
+      setStatus('Low-confidence price read (' + c0c.toFixed(1) + '/10) — tap the right chip to set it, so a 0/3 lookalike can't slip in.');
+      return;
+    }
     priceInput.value = cands[0].value.toFixed(2);
     if (prodCard.hidden) {
       current.code = null;
@@ -313,10 +323,10 @@ function pickCandidates(data) {
       if (!isFinite(val) || val < 0.05 || val > 999) continue;
       let strength = height + (raw.includes('$') ? 40 : 0) + conf;
       if (unitAfter(t.slice(m.index + raw.length))) strength -= 80;
-      rows.push({ value: Math.round(val * 100) / 100, strength });
+      rows.push({ value: Math.round(val * 100) / 100, strength, conf });
     }
     const split = t.match(/\$\s?(\d{1,3})\s+(\d{2})(?!\d)/);
-    if (split) rows.push({ value: parseInt(split[1], 10) + parseInt(split[2], 10) / 100, strength: height + 45 + conf });
+    if (split) rows.push({ value: parseInt(split[1], 10) + parseInt(split[2], 10) / 100, strength: height + 45 + conf, conf });
   }
   const seen = new Map();
   rows.forEach((r) => {

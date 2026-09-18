@@ -1,4 +1,4 @@
-const CACHE = 'recipe-box-v24';
+const CACHE = 'recipe-box-v31';
 const CORE = ['/static/style.css', '/static/app.js', '/static/scan.js'];
 
 self.addEventListener('install', (e) => {
