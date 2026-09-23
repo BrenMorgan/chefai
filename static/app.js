@@ -165,6 +165,65 @@ if (document.getElementById('recipes')) {
       groups.get(key).push(r);
     });
     const frag = document.createDocumentFragment();
+
+    // Toolbar: add a category + manage (remove only empty ones).
+    const toolbar = el('div', 'catacc-toolbar');
+    const addBtn = el('button', 'btn btn-ghost btn-sm', '＋ Add category');
+    const manageBtn = el('button', 'btn btn-ghost btn-sm',
+      `Manage categories${cats.length ? ` (${cats.length})` : ''}`);
+    addBtn.addEventListener('click', () => {
+      const name = (window.prompt('New category name') || '').trim();
+      if (!name) return;
+      post('/api/categories', { name })
+        .then((res) => {
+          if (!res.ok) toast(res.error || 'Could not add category');
+          else location.reload();
+        })
+        .catch(() => toast('Failed to reach the server.'));
+    });
+    manageBtn.addEventListener('click', () => {
+      state._catManage = !state._catManage;
+      const panel = document.getElementById('catacc-manage');
+      if (panel) panel.hidden = !state._catManage;
+      manageBtn.classList.toggle('on', state._catManage);
+    });
+    toolbar.appendChild(addBtn);
+    toolbar.appendChild(manageBtn);
+    frag.appendChild(toolbar);
+
+    // Manage panel: every category with its recipe count; remove only allowed
+    // on empty categories.
+    const panel = el('div', 'catacc-manage');
+    panel.id = 'catacc-manage';
+    panel.hidden = !state._catManage;
+    cats.forEach((c) => {
+      if (!c.id) return;
+      const empty = (c.recipe_count || 0) === 0;
+      const row = el('div', 'catacc-manage-row' + (empty ? '' : ' locked'));
+      row.appendChild(el('span', 'catacc-manage-emoji', catEmoji(c.name, c.emoji)));
+      row.appendChild(el('span', 'catacc-manage-name', c.name));
+      row.appendChild(el('span', 'catacc-manage-count',
+        c.recipe_count === 1 ? '1 recipe' : `${c.recipe_count} recipes`));
+      const del = el('button', 'btn btn-ghost btn-sm catacc-manage-del',
+        empty ? 'Remove' : '—');
+      if (empty) {
+        del.addEventListener('click', () => {
+          if (!window.confirm(`Remove “${c.name}”?`)) return;
+          post('/api/categories/delete', { id: c.id })
+            .then((res) => {
+              if (!res.ok) toast(res.error || 'Could not remove category');
+              else location.reload();
+            })
+            .catch(() => toast('Failed to reach the server.'));
+        });
+      } else {
+        del.title = 'Only empty categories can be removed';
+      }
+      row.appendChild(del);
+      panel.appendChild(row);
+    });
+    frag.appendChild(panel);
+
     groups.forEach((list, name) => {
       const box = el('details', 'catacc');
       box.open = state._catOpen === name;

@@ -549,6 +549,16 @@ def init_db():
                     "UPDATE shopping_items SET category=? WHERE id=?",
                     (guessed, r["id"]),
                 )
+
+    # Migration: backfill a best-guessed emoji on user-created categories that
+    # predate emoji assignment (they render as a generic 🏷️ tag today).
+    for r in db.execute(
+        "SELECT id, name FROM categories WHERE emoji IS NULL OR emoji = ''"
+    ).fetchall():
+        db.execute(
+            "UPDATE categories SET emoji=? WHERE id=?",
+            (guess_category_emoji(r["name"]), r["id"]),
+        )
     db.commit()
 
     has_recipes = db.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
@@ -622,7 +632,11 @@ def get_recipe(recipe_id):
 
 def fetch_categories():
     db = get_db()
-    rows = db.execute("SELECT * FROM categories ORDER BY name COLLATE NOCASE").fetchall()
+    rows = db.execute(
+        "SELECT c.*,"
+        " (SELECT COUNT(*) FROM recipes r WHERE r.category_id = c.id) AS recipe_count"
+        " FROM categories c ORDER BY c.name COLLATE NOCASE"
+    ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1096,6 +1110,51 @@ def guess_recipe_category(ingredients):
     return "Vegan"
 
 
+_CATEGORY_EMOJI_RULES = [
+    # (keywords, emoji) — checked in order; first hit wins.
+    (["beef", "steak", "mince", "lamb", "pork", "meat", "sausage", "bacon",
+      "ham", "kebab", "grill", "bbq", "burger"], "🥩"),
+    (["chicken", "poultry", "duck", "turkey"], "🍗"),
+    (["fish", "seafood", "salmon", "tuna", "prawn", "shrimp", "squid",
+      "shellfish", "crab"], "🐟"),
+    (["bread", "baking", "bakery", "muffin", "scone", "loaf", "bun",
+      "biscuit", "pastry", "baguette", "toast"], "🍞"),
+    (["pasta", "noodle", "lasagne", "spaghetti", "carbonara"], "🍝"),
+    (["rice", "risotto", "paella", "asian", "stir"], "🍚"),
+    (["curry", "indian", "thai", "tikka"], "🍛"),
+    (["soup", "stew", "chowder", "broth"], "🍲"),
+    (["salad", "greens", "veggie", "vegetable"], "🥗"),
+    (["vegetarian", "pulse", "lentil", "bean", "falafel"], "🥬"),
+    (["vegan"], "🌱"),
+    (["pizza"], "🍕"),
+    (["breakfast", "brunch", "egg", "omelette", "pancake", "waffle"], "🍳"),
+    (["dessert", "pudding", "chocolate", "sweet", "cake", "cookie",
+      "brownie", "crumble", "pie"], "🍮"),
+    (["school", "lunch", "sandwich", "toastie", "wrap", "picnic"], "🥪"),
+    (["snack", "nibble", "appetiser", "appetizer", "antipasto"], "🍿"),
+    (["everyday", "family", "dinner", "weeknight", "midweek", "comfort"], "🍲"),
+    (["milk", "cheese", "dairy", "yoghurt", "yogurt", "cream"], "🥛"),
+    (["fruit", "berry", "apple", "banana", "smoothie"], "🍎"),
+    (["drink", "beverage", "juice", "cocktail", "smoothies"], "🥤"),
+    (["freezer", "frozen", "ice"], "❄️"),
+    (["leftover", "batch", "meal prep"], "🥡"),
+    (["midnight", "late"], "🌙"),
+    (["side", "accompaniment", "protagonist", "garnish"], "🧆"),
+    (["potato", "oven", "roast"], "🥔"),
+    (["sweet", "candy", "treat"], "🍬"),
+    (["ben"], "🙂"),
+]
+
+
+def guess_category_emoji(name):
+    """Best-guess an emoji for a user-created category name (🏷️ fallback)."""
+    text = " ".join((name or "").split()).lower()
+    for kws, emoji in _CATEGORY_EMOJI_RULES:
+        if _kw_match(text, kws):
+            return emoji
+    return "🏷️"
+
+
 def _blend(c1, c2, f):
     a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
@@ -1242,7 +1301,10 @@ def upsert_recipe(recipe_id=None):
         "SELECT id FROM categories WHERE name = ?", (category,)
     ).fetchone()
     if cat is None:
-        cur = db.execute("INSERT INTO categories (name) VALUES (?)", (category,))
+        cur = db.execute(
+            "INSERT INTO categories (name, emoji) VALUES (?, ?)",
+            (category, guess_category_emoji(category)),
+        )
         cat_id = cur.lastrowid
     else:
         cat_id = cat["id"]
@@ -1406,6 +1468,51 @@ def api_recipes():
     sql += f" ORDER BY {order}"
     rows = db.execute(sql, params).fetchall()
     return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/categories", methods=["POST"])
+def api_category_add():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "Name is required."}), 400
+    db = get_db()
+    dup = db.execute(
+        "SELECT id FROM categories WHERE name = ? COLLATE NOCASE", (name,)
+    ).fetchone()
+    if dup:
+        return jsonify({"ok": False, "error": "Category already exists."}), 409
+    emoji = guess_category_emoji(name)
+    cur = db.execute(
+        "INSERT INTO categories (name, emoji) VALUES (?, ?)", (name, emoji)
+    )
+    db.commit()
+    return jsonify({"ok": True, "id": cur.lastrowid, "name": name, "emoji": emoji})
+
+
+@app.route("/api/categories/delete", methods=["POST"])
+def api_category_delete():
+    data = request.get_json(silent=True) or {}
+    try:
+        cid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "id is required."}), 400
+    db = get_db()
+    cat = db.execute(
+        "SELECT id, name FROM categories WHERE id = ?", (cid,)
+    ).fetchone()
+    if not cat:
+        return jsonify({"ok": False, "error": "Category not found."}), 404
+    used = db.execute(
+        "SELECT COUNT(*) AS n FROM recipes WHERE category_id = ?", (cid,)
+    ).fetchone()["n"]
+    if used:
+        return jsonify(
+            {"ok": False, "error": f"{cat['name']} has {used} recipe(s) — only empty categories can be removed."}
+        ), 409
+    db.execute("DELETE FROM categories WHERE id = ?", (cid,))
+    db.commit()
+    return jsonify({"ok": True})
 
 
 @app.route("/recipe/<int:recipe_id>")
@@ -2016,7 +2123,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.19", "categories": fetch_categories(),
+    return {"app_version": "1.13.20", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

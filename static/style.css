@@ -206,6 +206,26 @@ a.catacc-link:hover { color: var(--accent); }
   transition: all .15s ease;
 }
 .catacc-add:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.catacc-toolbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+}
+.catacc-toolbar .btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.catacc-manage { padding: 8px 16px; border-bottom: 1px solid var(--border); }
+.catacc-manage-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 0; border-top: 1px solid var(--border);
+}
+.catacc-manage-row:first-child { border-top: 0; }
+.catacc-manage-emoji { font-size: 1.05rem; width: 26px; text-align: center; flex: 0 0 auto; }
+.catacc-manage-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catacc-manage-count { color: var(--text-dim); font-size: .78rem; white-space: nowrap; }
+.catacc-manage-row.locked { opacity: .55; }
+.catacc-manage-del {
+  flex: 0 0 auto; color: var(--text-dim); border-color: var(--border);
+  cursor: pointer;
+}
+.catacc-manage-row.locked .catacc-manage-del { cursor: default; }
 
 /* ---------- List toolbar ---------- */
 .list-toolbar {

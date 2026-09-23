@@ -202,6 +202,53 @@ def test_recipe_category_bakes_over_vegetarian():
     assert g(["rice", "vegetables"]) == "Vegan"
 
 
+def test_guess_category_emoji():
+    e = appmod.guess_category_emoji
+    assert e("Comfort food") == "🍲"
+    assert e("School snacks") == "🥪"
+    assert e("Breads & baking") == "🍞"
+    assert e("Chicken dinners") == "🍗"
+    assert e("Curry night") == "🍛"
+    assert e("Ben") == "🙂"
+    assert e("Monday meals") == "🏷️"
+
+
+def test_category_add_flow(client):
+    login(client)
+    r = client.post("/api/categories", json={"name": "Curry night"})
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["ok"] is True and d["emoji"] == "🍛"
+    r = client.post("/api/categories", json={"name": ""})
+    assert r.status_code == 400
+    r = client.post("/api/categories", json={"name": "curry night"})
+    assert r.status_code == 409
+    cats = client.get("/").get_data(as_text=True)
+    assert "Curry night" in cats
+    assert "\\ud83c\\udf5b" in cats  # 🍛 → \u escape inside the tojson blob
+
+
+def test_category_delete_only_empty(client):
+    login(client)
+    r = client.post("/api/categories", json={"name": "Sunday roasts"})
+    cid = r.get_json()["id"]
+
+    # A category in use cannot be removed.
+    recs = client.get("/api/recipes").get_json()
+    used_cat_id = recs[0]["category_id"]
+    r = client.post("/api/categories/delete", json={"id": used_cat_id})
+    assert r.status_code == 409 and r.get_json()["ok"] is False
+
+    # An empty category removes cleanly.
+    r = client.post("/api/categories/delete", json={"id": cid})
+    assert r.status_code == 200 and r.get_json()["ok"] is True
+
+    r = client.post("/api/categories/delete", json={"id": cid})
+    assert r.status_code == 404
+    r = client.post("/api/categories/delete", json={})
+    assert r.status_code == 400
+
+
 def test_scan_flow(client, monkeypatch):
     login(client)
 
