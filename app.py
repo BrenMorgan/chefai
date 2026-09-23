@@ -551,14 +551,18 @@ def init_db():
                 )
 
     # Migration: backfill a best-guessed emoji on user-created categories that
-    # predate emoji assignment (they render as a generic 🏷️ tag today).
+    # predate emoji assignment (they render as a generic 🏷️ tag today), and
+    # re-guess any dud '🏷️' fallbacks whenever the keyword rules improve.
     for r in db.execute(
-        "SELECT id, name FROM categories WHERE emoji IS NULL OR emoji = ''"
+        "SELECT id, name, emoji FROM categories"
+        " WHERE emoji IS NULL OR emoji = '' OR emoji = '🏷️'"
     ).fetchall():
-        db.execute(
-            "UPDATE categories SET emoji=? WHERE id=?",
-            (guess_category_emoji(r["name"]), r["id"]),
-        )
+        guessed = guess_category_emoji(r["name"])
+        if guessed != (r["emoji"] or "🏷️"):
+            db.execute(
+                "UPDATE categories SET emoji=? WHERE id=?",
+                (guessed, r["id"]),
+            )
     db.commit()
 
     has_recipes = db.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
@@ -1130,9 +1134,12 @@ _CATEGORY_EMOJI_RULES = [
     (["breakfast", "brunch", "egg", "omelette", "pancake", "waffle"], "🍳"),
     (["dessert", "pudding", "chocolate", "sweet", "cake", "cookie",
       "brownie", "crumble", "pie"], "🍮"),
-    (["school", "lunch", "sandwich", "toastie", "wrap", "picnic"], "🥪"),
+    (["school"], "🎒"),
+    (["lunch", "sandwich", "toastie", "wrap", "picnic"], "🥪"),
     (["snack", "nibble", "appetiser", "appetizer", "antipasto"], "🍿"),
     (["everyday", "family", "dinner", "weeknight", "midweek", "comfort"], "🍲"),
+    (["pantry", "store", "cupboard"], "🛒"),
+    (["dog", "cat", "pet"], "🐶"),
     (["milk", "cheese", "dairy", "yoghurt", "yogurt", "cream"], "🥛"),
     (["fruit", "berry", "apple", "banana", "smoothie"], "🍎"),
     (["drink", "beverage", "juice", "cocktail", "smoothies"], "🥤"),
@@ -2123,7 +2130,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.20", "categories": fetch_categories(),
+    return {"app_version": "1.13.21", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

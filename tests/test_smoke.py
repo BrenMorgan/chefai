@@ -205,7 +205,7 @@ def test_recipe_category_bakes_over_vegetarian():
 def test_guess_category_emoji():
     e = appmod.guess_category_emoji
     assert e("Comfort food") == "🍲"
-    assert e("School snacks") == "🥪"
+    assert e("School snacks") == "🎒"
     assert e("Breads & baking") == "🍞"
     assert e("Chicken dinners") == "🍗"
     assert e("Curry night") == "🍛"
