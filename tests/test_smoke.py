@@ -202,6 +202,51 @@ def test_recipe_category_bakes_over_vegetarian():
     assert g(["rice", "vegetables"]) == "Vegan"
 
 
+def test_category_rename(client):
+    login(client)
+    r = client.post("/api/categories", json={"name": "Mining week"})
+    assert r.get_json()["emoji"] == "🏷️"
+    cid = r.get_json()["id"]
+
+    # Renaming re-guesses the emoji too.
+    r = client.post("/api/categories/rename", json={"id": cid, "name": "Curry nights"})
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["ok"] is True and d["name"] == "Curry nights" and d["emoji"] == "🍛"
+    cats = client.get("/api/categories").get_json()
+    assert any(c["id"] == cid and c["name"] == "Curry nights" and c["emoji"] == "🍛"
+               for c in cats)
+    assert not any(c["name"] == "Mining week" for c in cats)
+
+    # Renaming a category in use renames the recipes' category too.
+    recs = client.get("/api/recipes").get_json()
+    row = recs[0]
+    r = client.post("/api/categories/rename",
+                    json={"id": row["category_id"], "name": "Renamed rcategory"})
+    assert r.status_code == 200
+    recs2 = client.get("/api/recipes").get_json()
+    assert all(x["category_name"] == "Renamed rcategory"
+               for x in recs2 if x["category_id"] == row["category_id"])
+
+    # Duplicate name (case-insensitive) is rejected.
+    r = client.post("/api/categories/rename", json={"id": cid, "name": "renamed rcategory"})
+    assert r.status_code == 409 and r.get_json()["ok"] is False
+    # Cleanup so other tests are unaffected.
+    r = client.post("/api/categories/rename",
+                    json={"id": row["category_id"], "name": row["category_name"]})
+    assert r.status_code == 200
+
+
+def test_category_rename_validation(client):
+    login(client)
+    r = client.post("/api/categories", json={"name": "Temp rename"})
+    cid = r.get_json()["id"]
+    assert client.post("/api/categories/rename", json={}).status_code == 400
+    assert client.post("/api/categories/rename", json={"id": cid, "name": "  "}).status_code == 400
+    assert client.post("/api/categories/rename", json={"id": 9999, "name": "X"}).status_code == 404
+    client.post("/api/categories/delete", json={"id": cid})
+
+
 def test_guess_category_emoji():
     e = appmod.guess_category_emoji
     assert e("Comfort food") == "🍲"

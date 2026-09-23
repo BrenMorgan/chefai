@@ -1522,6 +1522,39 @@ def api_category_delete():
     return jsonify({"ok": True})
 
 
+@app.route("/api/categories/rename", methods=["POST"])
+def api_category_rename():
+    data = request.get_json(silent=True) or {}
+    try:
+        cid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "id is required."}), 400
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "Name is required."}), 400
+    db = get_db()
+    cat = db.execute(
+        "SELECT id FROM categories WHERE id = ?", (cid,)
+    ).fetchone()
+    if not cat:
+        return jsonify({"ok": False, "error": "Category not found."}), 404
+    dup = db.execute(
+        "SELECT id FROM categories WHERE id != ? AND name = ? COLLATE NOCASE",
+        (cid, name),
+    ).fetchone()
+    if dup:
+        return jsonify(
+            {"ok": False, "error": "Another category already has that name."}
+        ), 409
+    emoji = guess_category_emoji(name)
+    db.execute(
+        "UPDATE categories SET name = ?, emoji = ? WHERE id = ?",
+        (name, emoji, cid),
+    )
+    db.commit()
+    return jsonify({"ok": True, "id": cid, "name": name, "emoji": emoji})
+
+
 @app.route("/recipe/<int:recipe_id>")
 def recipe_detail(recipe_id):
     recipe = get_recipe(recipe_id)
@@ -2130,7 +2163,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.24", "categories": fetch_categories(),
+    return {"app_version": "1.13.25", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

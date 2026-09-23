@@ -54,20 +54,23 @@ function showModal(body, actions) {
   modalRoot = root;
   return root;
 }
-function modalPrompt(message, placeholder, onDone) {
+function modalPrompt(message, placeholder, onDone, opts) {
+  opts = opts || {};
   const input = document.createElement('input');
   input.type = 'text';
   input.id = 'modal-input';
   input.placeholder = placeholder || '';
+  if (opts.value) input.value = opts.value;
   showModal(el('p', 'modal-msg', message), [
     { label: 'Cancel', cls: 'btn-ghost', onClick: () => onDone(null) },
-    { label: 'Add', cls: 'btn-primary', onClick: () => onDone(input.value.trim()) },
+    { label: opts.okLabel || 'Add', cls: 'btn-primary', onClick: () => onDone(input.value.trim()) },
   ]);
   const submit = () => { const v = input.value.trim(); closeModal(); onDone(v); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   const body = modalRoot.querySelector('.modal-body');
   body.prepend(input);
   input.focus();
+  input.select();
 }
 function modalConfirm(message, onDone) {
   showModal(el('p', 'modal-msg', message), [
@@ -288,6 +291,25 @@ if (document.getElementById('recipes')) {
       row.appendChild(el('span', 'catacc-manage-name', c.name));
       row.appendChild(el('span', 'catacc-manage-count',
         c.recipe_count === 1 ? '1 recipe' : `${c.recipe_count} recipes`));
+      const ren = el('button', 'btn btn-ghost btn-sm catacc-manage-del', '✎ Rename');
+      ren.title = 'Rename category';
+      ren.addEventListener('click', () => {
+        modalPrompt('Rename category', c.name, (newName) => {
+          if (!newName || newName === c.name) return;
+          post('/api/categories/rename', { id: c.id, name: newName })
+            .then((res) => {
+              if (!res.ok) { toast(res.error || 'Could not rename category'); return; }
+              if (state.cat === c.name) state.cat = newName;
+              state._catManage = true;
+              toast(`Renamed to “${newName}”`);
+              return refreshCategories().then(() => {
+                load();
+                setTimeout(() => highlightCat(newName), 50);
+              });
+            })
+            .catch(() => toast('Failed to reach the server.'));
+        }, { value: c.name, okLabel: 'Rename' });
+      });
       const del = el('button', 'btn btn-ghost btn-sm catacc-manage-del',
         empty ? 'Remove' : '—');
       if (empty) {
@@ -308,6 +330,7 @@ if (document.getElementById('recipes')) {
       } else {
         del.title = 'Only empty categories can be removed';
       }
+      row.appendChild(ren);
       row.appendChild(del);
       panel.appendChild(row);
     });
