@@ -53,12 +53,26 @@
   <div class="detail-actions">
     <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>
     <a class="btn btn-ghost" href="{{ url_for('recipe_edit', recipe_id=recipe.id) }}" data-link>✎ Edit</a>
-    <form method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}"
-          onsubmit="return confirm('Delete “{{ recipe.title }}”? This cannot be undone.');">
+    <form method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}" id="delete-recipe-form">
       <button class="btn btn-danger" type="submit">🗑 Delete</button>
     </form>
   </div>
 </article>
 
 <div id="toast-target"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const f = document.getElementById('delete-recipe-form');
+    if (!f) return;
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      modalConfirm('Delete ' + {{ recipe.title|tojson }} + '? This cannot be undone.', (yes) => {
+        if (yes) f.submit();
+      });
+    });
+  })();
+</script>
 {% endblock %}
