@@ -183,3 +183,31 @@ def test_js_global_name_collisions():
     # function-over-function redeclaration.
     fatal = sorted(scan_names & app_names - {"toast"})
     assert not fatal, f"scan.js redeclares app.js globals: {fatal}"
+
+
+def test_vision_route_no_key(client):
+    login(client)
+    r = client.post(
+        "/api/ocr/vision",
+        json={"image": "data:image/png;base64,aGVsbG8=", "hint": "milk"},
+    )
+    body = r.get_json()
+    assert r.status_code == 200
+    assert body["ok"] is False
+    assert "VISION_API_KEY" in body["error"]
+
+
+def test_vision_route_bad_payload(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(appmod, "VISION_API_KEY", "fake-key")
+    r = client.post("/api/ocr/vision", json={"image": "not-a-data-url"})
+    assert r.status_code == 400
+    assert r.get_json()["ok"] is False
+
+
+def test_vision_route_rejects_empty_image(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(appmod, "VISION_API_KEY", "fake-key")
+    r = client.post("/api/ocr/vision", json={"image": "data:image/png;base64,"})
+    assert r.status_code == 400
+    assert "empty image" in r.get_json()["error"]

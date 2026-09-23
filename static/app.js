@@ -56,12 +56,13 @@ function addRecipeToShopping(id, title) {
 
 /* ================= Recipe list (index) ================= */
 if (document.getElementById('recipes')) {
-  const state = { q: '', cat: '', sort: 'name' };
+  const state = { q: '', cat: '', sort: localStorage.getItem('recipesSort') || 'name' };
   const cardsEl = document.getElementById('recipes');
   const countEl = document.getElementById('count');
   const chipsEl = document.getElementById('chips');
   const searchEl = document.getElementById('search');
   const sortEl = document.getElementById('sort');
+  sortEl.value = state.sort;
   const cats = window.INIT_CATEGORIES || [];
 
   cats.forEach((c) => {
@@ -81,7 +82,11 @@ if (document.getElementById('recipes')) {
     clearTimeout(deb);
     deb = setTimeout(() => { state.q = searchEl.value.trim(); load(); }, 180);
   });
-  sortEl.addEventListener('change', () => { state.sort = sortEl.value; load(); });
+  sortEl.addEventListener('change', () => {
+    state.sort = sortEl.value;
+    localStorage.setItem('recipesSort', state.sort);
+    load();
+  });
 
   const timeFmt = (p, c) => {
     const t = (p || 0) + (c || 0);
@@ -642,6 +647,37 @@ if (document.getElementById('shop-list')) {
       return cv.toDataURL('image/png');
     }
 
+    function scanGrabColorUrl() {
+      const vw = scanV.videoWidth, vh = scanV.videoHeight;
+      if (!vw || !vh) return null;
+      const cw = Math.round(vw * 0.86), ch = Math.round(vh * 0.62);
+      const sx = Math.round((vw - cw) / 2), sy = Math.round(vh * 0.17);
+      const scale = Math.min(1.8, 1400 / cw);
+      const w = Math.round(cw * scale), h = Math.round(ch * scale);
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(scanV, sx, sy, cw, ch, 0, 0, w, h);
+      return cv.toDataURL('image/jpeg', 0.9);
+    }
+
+    async function scanAiCandidates() {
+      const url = scanGrabColorUrl();
+      if (!url) return null;
+      try {
+        const r = await fetch('/api/ocr/vision', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: url, hint: (scanTarget && scanTarget.name) || '' }),
+        });
+        const d = await r.json();
+        if (!d || !d.ok || !d.result || d.result.price == null) return null;
+        return [{ value: d.result.price, raw: d.result.raw || '' }];
+      } catch (e) {
+        return null;
+      }
+    }
+
     function scanPriceCandidates(text) {
       const norm = String(text || '')
         .replace(/(?<=\d)\s*[|Il]\s*(?=\d)/g, '.')
@@ -697,6 +733,13 @@ if (document.getElementById('shop-list')) {
       if (!scanOcrBusy && scanTarget && scanV.srcObject && scanV.videoWidth) {
         scanOcrBusy = true;
         try {
+          const ai = await scanAiCandidates();
+          if (ai && ai.length && !scanSheet.hidden) {
+            scanOcrRawText = ai[0].raw || '';
+            scanRenderPriceChips(ai.map((c) => c.value));
+            scanSetPriceMsg('AI read the tag — tap a price to save it to this item');
+            return;
+          }
           const w = await scanEnsureWorker();
           if (w && !scanSheet.hidden) {
             const url = scanGrab();

@@ -1,6 +1,8 @@
-/* Scan & price-OCR for the trolley flow. Everything runs on-device:
-   barcodes via BarcodeDetector, price text via Tesseract.js WASM.
-   No image or price-tag photo ever leaves the phone. */
+/* Scan & price-OCR for the trolley flow. Barcodes via BarcodeDetector;
+   price text on-device via Tesseract.js WASM. When the server has a
+   VISION_API_KEY configured, price reads go through the server's /api/ocr/vision
+   (Gemini) first and fall back to Tesseract — so a shelf-tag crop is uploaded
+   only in that AI mode. Otherwise nothing leaves the phone. */
 
 const scanNzd = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' });
 const scanMoney = (v) => scanNzd.format(v);
@@ -186,6 +188,74 @@ function grabFrame() {
   return { ctx, img };
 }
 
+function grabColorFrameUrl() {
+  const sw = video.videoWidth, sh = video.videoHeight;
+  if (!sw || !sh) return null;
+  const cw = Math.round(sw * 0.9), ch = Math.round(sh * 0.66);
+  const sx = Math.round((sw - cw) / 2), sy = Math.round(sh * 0.17);
+  const scale = Math.min(1.8, 1400 / cw);
+  const w = Math.round(cw * scale), h = Math.round(ch * scale);
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, sx, sy, cw, ch, 0, 0, w, h);
+  return cv.toDataURL('image/jpeg', 0.9);
+}
+
+async function aiPriceCandidates() {
+  const url = grabColorFrameUrl();
+  if (!url) return null;
+  try {
+    const r = await fetch('/api/ocr/vision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: url, hint: (current && current.name) || '' }),
+    });
+    const d = await r.json();
+    if (!d || !d.ok || !d.result || d.result.price == null) return null;
+    const conf = Math.max(0, Math.min(10, (d.result.confidence || 0) * 10));
+    return [{ value: d.result.price, strength: 100, conf, raw: d.result.raw || '' }];
+  } catch (e) {
+    return null;
+  }
+}
+
+function finishPrice(auto, cands) {
+  renderChips(cands);
+  if (!prodCard.hidden && priceInput.value.trim() !== '') {
+    setStatus('Tap a chip to change the price.');
+    return;
+  }
+  const c0conf = (cands[0] && cands[0].conf) || 0;
+  if (c0conf < 4.5) {
+    reportBadOcr('scan', (current && current.name) || '', lastRawOcrText, lastRawOcrChips);
+    setStatus('Low-confidence price read (' + c0conf + '/10) — tap a chip to confirm, rather than trust a shaky 0/3 read.');
+    return;
+  }
+  const c0c = cands[0].conf || 0;
+  if (c0c < 4.5) {
+    setStatus('Low-confidence price read (' + c0c.toFixed(1) + '/10) — tap the right chip to set it, so a 0/3 lookalike can\'t slip in.');
+    return;
+  }
+  priceInput.value = cands[0].value.toFixed(2);
+  if (prodCard.hidden) {
+    current.code = null;
+    current.name = '';
+    current.brand = '';
+    current.image = '';
+    prodCard.hidden = false;
+    prodName.textContent = 'At-shelf item';
+    prodBrand.textContent = '';
+    prodCode.textContent = 'No barcode — name it below';
+    prodImg.hidden = true;
+    qtyInput.value = 1;
+    applyNameInput();
+    setStatus('Price read — name the item, then Add to trolley.');
+  } else {
+    setStatus('Price read — tap a chip or choose Add to trolley.');
+  }
+}
+
 async function ensureWorker() {
   if (worker) { return worker; }
   ocrStatus.textContent = 'Loading OCR engine… (one-time download)';
@@ -217,15 +287,26 @@ async function readPrice(auto) {
     setStatus('Tap a chip to change the price.');
     return;
   }
-  const w = await ensureWorker();
-  if (!w) { setStatus('OCR unavailable.'); return; }
   ocrBusy = true;
+  ocrStartTs = performance.now();
   try {
     if (!auto) readPriceBtn.textContent = 'Reading tag…';
     setStatus('Reading the price tag…');
+
+    const aiCands = await aiPriceCandidates();
+    if (aiCands && aiCands.length) {
+      lastRawOcrText = (aiCands[0].raw || '').replace(/\s+/g, ' ').trim();
+      lastRawOcrChips = aiCands.map((c) => c.value);
+      const dt = Math.round(performance.now() - ocrStartTs);
+      if (ocrDbg) ocrDbg.textContent = 'AI #' + (++ocrCycles) + ' ' + dt + 'ms "' + lastRawOcrText.slice(0, 40) + '" → ' + aiCands.length + ' price(s)';
+      finishPrice(auto, aiCands);
+      return;
+    }
+
+    const w = await ensureWorker();
+    if (!w) { setStatus('OCR unavailable.'); return; }
     const got = grabFrame();
     if (!got) return;
-    ocrStartTs = performance.now();
     const { data } = await w.recognize(frame.toDataURL('image/png'), {}, { text: true, blocks: true });
     const dt = Math.round(performance.now() - ocrStartTs);
       const short = (data.text || '').replace(/\s+/g, ' ').trim();
@@ -241,39 +322,7 @@ async function readPrice(auto) {
       }
       return;
     }
-    renderChips(cands);
-    if (!prodCard.hidden && priceInput.value.trim() !== '') {
-      setStatus('Tap a chip to change the price.');
-      return;
-    }
-    const c0conf = (cands[0] && cands[0].conf) || 0;
-    if (c0conf < 4.5) {
-      reportBadOcr('scan', (current && current.name) || '', lastRawOcrText, lastRawOcrChips);
-      setStatus('Low-confidence price read (' + c0conf + '/10) — tap a chip to confirm, rather than trust a shaky 0/3 read.');
-      return;
-    }
-    const c0c = cands[0].conf || 0;
-    if (c0c < 4.5) {
-      setStatus('Low-confidence price read (' + c0c.toFixed(1) + '/10) — tap the right chip to set it, so a 0/3 lookalike can't slip in.');
-      return;
-    }
-    priceInput.value = cands[0].value.toFixed(2);
-    if (prodCard.hidden) {
-      current.code = null;
-      current.name = '';
-      current.brand = '';
-      current.image = '';
-      prodCard.hidden = false;
-      prodName.textContent = 'At-shelf item';
-      prodBrand.textContent = '';
-      prodCode.textContent = 'No barcode — name it below';
-      prodImg.hidden = true;
-      qtyInput.value = 1;
-      applyNameInput();
-      setStatus('Price read — name the item, then Add to trolley.');
-    } else {
-      setStatus('Price read — tap a chip or choose Add to trolley.');
-    }
+    finishPrice(auto, cands);
   } catch (e) {
     if (ocrDbg) ocrDbg.textContent = 'OCR error: ' + (e && e.message || e);
   } finally {

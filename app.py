@@ -64,6 +64,7 @@ def _load_secret_key():
 
 
 APP_PASSWORD = os.environ.get("RECIPES_PASSWORD", "").strip()
+VISION_API_KEY = os.environ.get("VISION_API_KEY", "").strip()
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
@@ -1587,9 +1588,11 @@ def shopping_delete():
 @app.route("/api/ocr/report", methods=["POST"])
 def ocr_report():
     """Append a text-only OCR report (raw string + chips + page + target) to a
-    JSONL file in the app dir. No image is ever uploaded — the "price-tag
-    photo never leaves the phone" rule stays intact. Used to debug bad reads
-    without the user having to copy text off the phone."""
+    JSONL file in the app dir. No image is ever uploaded here — this endpoint
+    only ships the OCR *text* plus the price candidates, used to debug bad
+    reads without the user having to copy text off the phone. (The separate
+    /api/ocr/vision endpoint is the only one that uploads a shelf-tag crop,
+    and only when VISION_API_KEY is configured.)"""
     data = request.get_json(silent=True) or request.form
     page = str(data.get("page") or "").strip()[:40]
     target = str(data.get("target") or "").strip()[:120]
@@ -1612,6 +1615,110 @@ def ocr_report():
     with open(dir_path / "ocr.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(line, ensure_ascii=False) + "\n")
     return jsonify({"ok": True})
+
+
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+
+
+def _parse_vision_payload(data):
+    """Pull and validate a data-URL image (plus optional item hint) from a
+    vision request body. Returns (mime, b64bytes, hint) or raises ValueError."""
+    raw = str(data.get("image") or "").strip()
+    if not raw.startswith("data:"):
+        raise ValueError("image must be a data: URL")
+    hint = str(data.get("hint") or "").strip()[:80]
+    mime, _, b64 = raw.partition(",")
+    mime = mime[len("data:"):].split(";")[0].strip() or "image/jpeg"
+    import base64
+    try:
+        img = base64.b64decode(b64)
+    except Exception as e:
+        raise ValueError("bad base64: %s" % e)
+    if not img:
+        raise ValueError("empty image")
+    return mime, b64, img, hint
+
+
+def _gemini_vision_read(mime, b64, img, hint):  # noqa: E501
+    """Send a shelf-tag photo to Gemini Flash and return {"price", "unit",
+    "raw", "confidence"}. Raises RuntimeError on upstream failure."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={VISION_API_KEY}"
+    prompt = (
+        "Read the supermarket shelf price tag in this photo. Return ONLY JSON "
+        "with exactly these fields:\n"
+        "- \"price\": the current selling price as a plain number (e.g. 3.99). "
+        "If a promo shows multiple prices, use the price the customer pays today.\n"
+        "- \"unit\": the per-unit basis if shown (\"each\", \"kg\", \"100g\", \"L\", \"pack\", etc.) "
+        "or \"\" if unclear.\n"
+        "- \"raw\": a verbatim copy of the tag text you can see.\n"
+        "- \"confidence\": your confidence 0..1 that price is correct.\n"
+        "If no readable price exists, return {\"price\": null}."
+    )
+    body = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0,
+            "responseMimeType": "application/json",
+        },
+    }
+    headers = {"Content-Type": "application/json"}
+    try:
+        if cffi_requests is not None:
+            r = cffi_requests.post(url, json=body, headers=headers, timeout=25)
+        else:
+            r = requests.post(url, json=body, headers=headers, timeout=25)
+        r.raise_for_status()
+    except requests.RequestException as e:
+        raise RuntimeError("vision API unreachable: %s" % e)
+    data = r.json()
+    cands = (data.get("candidates") or [])
+    if not cands:
+        raise RuntimeError("vision API returned no candidates")
+    text = (cands[0].get("content") or {}).get("parts") or []
+    txt = "".join((p.get("text") or "") for p in text) or "{}"
+    try:
+        out = json.loads(txt)
+    except Exception as e:
+        raise RuntimeError("vision API: bad JSON: %s" % e)
+    price = out.get("price")
+    if price is None:
+        return {"price": None, "unit": "", "raw": str(out.get("raw") or "").strip(), "confidence": 0.0}
+    try:
+        price = float(price)
+    except (TypeError, ValueError):
+        raise RuntimeError("vision API: non-numeric price %r" % price)
+    return {
+        "price": round(price, 2),
+        "unit": str(out.get("unit") or "").strip()[:20],
+        "raw": str(out.get("raw") or "").strip()[:300],
+        "confidence": float(out.get("confidence") or 0.0),
+    }
+
+
+@app.route("/api/ocr/vision", methods=["POST"])
+def ocr_vision():
+    """AI price-tag read: the phone sends a crop; the server calls the Gemini
+    vision model and returns a structured price. Falls back later on the phone
+    to on-device Tesseract when no key is configured or on failure."""
+    if not VISION_API_KEY:
+        return jsonify({"ok": False, "error": "no VISION_API_KEY configured"}), 200
+    data = request.get_json(silent=True) or {}
+    try:
+        mime, b64, img, hint = _parse_vision_payload(data)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    try:
+        res = _gemini_vision_read(mime, b64, img, hint)
+    except RuntimeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+    return jsonify({"ok": True, "result": res})
 
 
 @app.route("/api/shopping/price", methods=["POST"])
@@ -1805,7 +1912,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.11", "categories": fetch_categories(),
+    return {"app_version": "1.13.12", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
