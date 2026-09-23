@@ -550,15 +550,13 @@ def init_db():
                     (guessed, r["id"]),
                 )
 
-    # Migration: backfill a best-guessed emoji on user-created categories that
-    # predate emoji assignment (they render as a generic 🏷️ tag today), and
-    # re-guess any dud '🏷️' fallbacks whenever the keyword rules improve.
-    for r in db.execute(
-        "SELECT id, name, emoji FROM categories"
-        " WHERE emoji IS NULL OR emoji = '' OR emoji = '🏷️'"
-    ).fetchall():
+    # Migration: best-guess an emoji for categories that predate emoji assignment
+    # (they render as a generic 🏷️ tag today) and re-apply the keyword rules on
+    # every start so recent rule improvements (e.g. Pantry→🛒, School→🎒) reach
+    # existing rows. Idempotent: seeds already match, so nothing changes.
+    for r in db.execute("SELECT id, name, emoji FROM categories").fetchall():
         guessed = guess_category_emoji(r["name"])
-        if guessed != (r["emoji"] or "🏷️"):
+        if guessed != (r["emoji"] or ""):
             db.execute(
                 "UPDATE categories SET emoji=? WHERE id=?",
                 (guessed, r["id"]),
@@ -2130,7 +2128,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.21", "categories": fetch_categories(),
+    return {"app_version": "1.13.22", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
