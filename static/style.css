@@ -269,7 +269,7 @@ a.catacc-link:hover { color: var(--accent); }
 /* ---------- Recipe cards ---------- */
 .cards {
   display: grid; gap: 14px;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 @media (min-width: 700px) {
   .cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
