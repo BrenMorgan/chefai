@@ -710,7 +710,7 @@ if (document.getElementById('shop-list')) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'chip';
-        b.textContent = scanMoney(v);
+        b.textContent = money(v);
         b.addEventListener('click', async () => {
           const t = scanTarget;
           if (!t) return;
@@ -720,7 +720,7 @@ if (document.getElementById('shop-list')) {
             b.classList.add('on');
             scanPriceSaved = true;
             scanSetPriceMsg('Price saved ✓');
-            toast('Price ' + scanMoney(v) + ' saved');
+            toast('Price ' + money(v) + ' saved');
           } catch (e) { scanSetPriceMsg('Could not save price'); }
         });
         scanPriceChips.appendChild(b);
