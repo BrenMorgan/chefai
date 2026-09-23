@@ -44,7 +44,7 @@ def test_shopping_flow(client):
     assert r.get_json()["ok"] is True
     items = client.get("/api/shopping").get_json()
     milk = [i for i in items if i["name"] == "milk"]
-    assert milk and milk[0]["category"] == "Dairy & Eggs"
+    assert milk and milk[0]["category"] == "Dairy"
     r = client.post("/api/shopping/delete", json={"ids": [milk[0]["id"]]})
     assert r.get_json()["ok"] is True
 
@@ -128,6 +128,9 @@ def test_parse_and_metric():
     assert appmod.infer_category("chicken stock") == "Pantry"
     assert appmod.infer_category("bacon") == "Deli & Chilled"
     assert appmod.infer_category("salmon fillet") == "Seafood"
+    assert appmod.infer_category("free-range eggs") == "Eggs & bread"
+    assert appmod.infer_category("whole milk") == "Dairy"
+    assert appmod.infer_category("eggs") == "Eggs & bread"
 
 
 def test_recipe_category_bakes_over_vegetarian():

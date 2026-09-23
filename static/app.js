@@ -229,12 +229,12 @@ if (document.getElementById('shop-list')) {
   let view = 'category';
 
   const CAT_EMOJI = {
-    'Produce': '🧅', 'Bakery': '🌾', 'Meat & Poultry': '🥩', 'Seafood': '🐟',
-    'Deli & Chilled': '🥓', 'Dairy & Eggs': '🥛', 'Frozen': '❄️',
+    'Produce': '🧅', 'Eggs & bread': '🌾', 'Meat & Poultry': '🥩', 'Dairy': '🥛',
+    'Seafood': '🐟', 'Deli & Chilled': '🥓', 'Frozen': '❄️',
     'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴', 'Other': '🧂',
   };
-  const CAT_ORDER = ['Produce', 'Bakery', 'Meat & Poultry', 'Seafood', 'Deli & Chilled',
-                     'Dairy & Eggs', 'Frozen', 'Pantry', 'Drinks', 'Household', 'Other'];
+  const CAT_ORDER = ['Produce', 'Eggs & bread', 'Meat & Poultry', 'Dairy', 'Seafood',
+                     'Deli & Chilled', 'Frozen', 'Pantry', 'Drinks', 'Household', 'Other'];
 
   const fmtQty = (q) => (Number.isInteger(q) ? `${q}` : `${Math.round(q * 100) / 100}`);
   const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');

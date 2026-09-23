@@ -248,11 +248,11 @@ SEED_RECIPES = [
 # Ordered shopping-list food groups (aisle order), used to auto-categorise items.
 SHOP_CATEGORIES = [
     ("🧅 Produce",),
-    ("🌾 Bakery",),
+    ("🌾 Eggs & bread",),
     ("🥩 Meat & Poultry",),
+    ("🥛 Dairy",),
     ("🐟 Seafood",),
     ("🥓 Deli & Chilled",),
-    ("🥛 Dairy & Eggs",),
     ("❄️ Frozen",),
     ("🛒 Pantry",),
     ("🥤 Drinks",),
@@ -339,7 +339,7 @@ _CONDIMENT_KW = ["fish sauce", "oyster sauce", "worcestershire sauce",
                  "stock", "broth", "bouillon", "consomme", "consommé"]
 
 _DAIRY_KW = [
-    "milk", "cream", "butter", "cheese", "yogurt", "yoghurt", "egg",
+    "milk", "cream", "butter", "cheese", "yogurt", "yoghurt",
     "mozzarella", "parmesan", "cheddar", "feta", "ricotta", "greek",
     "sour cream", "brie", "camembert", "philadelphia", "mascarpone",
     "quark", "crème", "creme fraiche", "margarine",
@@ -349,7 +349,7 @@ _BAKERY_KW = [
     "bread", "baguette", "roll", "bagel", "pita", "tortilla", "flatbread",
     "bun", "loaf", "toast", "croissant", "crumpet", "ciabatta", "naan",
     "kaiser", "wraps", "chapati", "naan", "english muffin", "bagel",
-    "cracker",
+    "cracker", "egg",
 ]
 
 _FROZEN_KW = ["frozen", "ice cream", "icecream", "peas frozen"]
@@ -384,9 +384,9 @@ def infer_category(name):
     if _has(_FISH_KW):
         return "Seafood"
     if _has(_DAIRY_KW):
-        return "Dairy & Eggs"
+        return "Dairy"
     if _has(_BAKERY_KW):
-        return "Bakery"
+        return "Eggs & bread"
     if _has(_DRINKS_KW) and not _has(["water chestnut", "watermelon", "melon"]):
         return "Drinks"
     if _has(_PANTRY_KW):
@@ -527,6 +527,20 @@ def init_db():
                         "UPDATE recipes SET category_id=? WHERE id=?",
                         (cat_id["id"], r["id"]),
                     )
+
+    # Migration: re-tag shopping items that used the old aisle names after the
+    # "Dairy & Eggs" → "Dairy" + "Eggs & bread" split (eggs moved in with
+    # bread). Re-runs the guesser on items still sitting in the old buckets.
+    if "category" in cols:
+        for r in db.execute(
+            "SELECT id, name FROM shopping_items WHERE category IN ('Dairy & Eggs', 'Bakery')"
+        ).fetchall():
+            guessed = infer_category(r["name"])
+            if guessed != r["category"]:
+                db.execute(
+                    "UPDATE shopping_items SET category=? WHERE id=?",
+                    (guessed, r["id"]),
+                )
     db.commit()
 
     has_recipes = db.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
@@ -1918,7 +1932,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.15", "categories": fetch_categories(),
+    return {"app_version": "1.13.16", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
