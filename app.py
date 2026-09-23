@@ -1617,7 +1617,7 @@ def ocr_report():
     return jsonify({"ok": True})
 
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 
 
 def _parse_vision_payload(data):
@@ -1675,7 +1675,7 @@ def _gemini_vision_read(mime, b64, img, hint):  # noqa: E501
         else:
             r = requests.post(url, json=body, headers=headers, timeout=25)
         r.raise_for_status()
-    except requests.RequestException as e:
+    except Exception as e:
         raise RuntimeError("vision API unreachable: %s" % e)
     data = r.json()
     cands = (data.get("candidates") or [])
@@ -1684,7 +1684,11 @@ def _gemini_vision_read(mime, b64, img, hint):  # noqa: E501
     text = (cands[0].get("content") or {}).get("parts") or []
     txt = "".join((p.get("text") or "") for p in text) or "{}"
     try:
-        out = json.loads(txt)
+        inner = txt.strip()
+        if inner.startswith("```"):
+            inner = re.sub(r"^```[a-zA-Z]*\s*", "", inner)
+            inner = re.sub(r"\s*```$", "", inner)
+        out = json.loads(inner)
     except Exception as e:
         raise RuntimeError("vision API: bad JSON: %s" % e)
     price = out.get("price")
@@ -1912,7 +1916,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.12", "categories": fetch_categories(),
+    return {"app_version": "1.13.13", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
