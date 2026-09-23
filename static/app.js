@@ -27,6 +27,55 @@ function post(url, data) {
   return fetch(url, opts).then((r) => r.json());
 }
 
+/* In-app modal prompt/confirm — replaces window.prompt()/confirm(), which
+   show the browser's native dialog labelled with the server hostname. */
+let modalRoot = null;
+function closeModal() {
+  if (modalRoot) { modalRoot.remove(); modalRoot = null; }
+}
+function showModal(body, actions) {
+  closeModal();
+  const root = el('div', 'modal');
+  const card = el('div', 'modal-card');
+  card.appendChild(el('div', 'modal-title', 'Chefai'));
+  const bodyEl = el('div', 'modal-body');
+  bodyEl.appendChild(body);
+  card.appendChild(bodyEl);
+  const bar = el('div', 'modal-actions');
+  actions.forEach(({ label, cls, onClick }) => {
+    const btn = el('button', 'btn ' + (cls || 'btn-ghost'), label);
+    btn.addEventListener('click', () => { closeModal(); onClick(); });
+    bar.appendChild(btn);
+  });
+  card.appendChild(bar);
+  root.appendChild(card);
+  root.addEventListener('mousedown', (e) => { if (e.target === root) closeModal(); });
+  document.body.appendChild(root);
+  modalRoot = root;
+  return root;
+}
+function modalPrompt(message, placeholder, onDone) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.id = 'modal-input';
+  input.placeholder = placeholder || '';
+  showModal(el('p', 'modal-msg', message), [
+    { label: 'Cancel', cls: 'btn-ghost', onClick: () => onDone(null) },
+    { label: 'Add', cls: 'btn-primary', onClick: () => onDone(input.value.trim()) },
+  ]);
+  const submit = () => { const v = input.value.trim(); closeModal(); onDone(v); };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  const body = modalRoot.querySelector('.modal-body');
+  body.prepend(input);
+  input.focus();
+}
+function modalConfirm(message, onDone) {
+  showModal(el('p', 'modal-msg', message), [
+    { label: 'Cancel', cls: 'btn-ghost', onClick: () => onDone(false) },
+    { label: 'Remove', cls: 'btn-danger', onClick: () => onDone(true) },
+  ]);
+}
+
 const nzd = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' });
 
 function money(v) {
@@ -111,17 +160,44 @@ if (document.getElementById('recipes')) {
   sortEl.value = state.sort;
   const cats = window.INIT_CATEGORIES || [];
 
-  cats.forEach((c) => {
-    const emoji = catEmoji(c.name, c.emoji);
-    const b = el('button', `chip${state.cat === c.name ? ' on' : ''}`, `${emoji} ${c.name}`);
-    b.addEventListener('click', () => {
-      state.cat = state.cat === c.name ? '' : c.name;
-      chipsEl.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
-      if (state.cat) b.classList.add('on');
-      load();
+  function renderCatChips() {
+    chipsEl.innerHTML = '';
+    cats.forEach((c) => {
+      const emoji = catEmoji(c.name, c.emoji);
+      const b = el('button', `chip${state.cat === c.name ? ' on' : ''}`, `${emoji} ${c.name}`);
+      b.addEventListener('click', () => {
+        state.cat = state.cat === c.name ? '' : c.name;
+        chipsEl.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
+        if (state.cat) b.classList.add('on');
+        load();
+      });
+      chipsEl.appendChild(b);
     });
-    chipsEl.appendChild(b);
-  });
+  }
+
+  function refreshCategories() {
+    return fetch('/api/categories')
+      .then((r) => r.json())
+      .then((list) => {
+        cats.length = 0;
+        (list || []).forEach((c) => cats.push(c));
+        renderCatChips();
+        return cats;
+      });
+  }
+
+  function highlightCat(name) {
+    const rows = document.querySelectorAll('.catacc-manage-row');
+    for (const row of rows) {
+      const nm = row.querySelector('.catacc-manage-name');
+      if (nm && nm.textContent === name) {
+        row.classList.add('highlight');
+        row.scrollIntoView({ block: 'nearest' });
+        setTimeout(() => row.classList.remove('highlight'), 2200);
+        return;
+      }
+    }
+  }
 
   let deb;
   searchEl.addEventListener('input', () => {
@@ -172,14 +248,22 @@ if (document.getElementById('recipes')) {
     const manageBtn = el('button', 'btn btn-ghost btn-sm',
       `Manage categories${cats.length ? ` (${cats.length})` : ''}`);
     addBtn.addEventListener('click', () => {
-      const name = (window.prompt('New category name') || '').trim();
-      if (!name) return;
-      post('/api/categories', { name })
-        .then((res) => {
-          if (!res.ok) toast(res.error || 'Could not add category');
-          else location.reload();
-        })
-        .catch(() => toast('Failed to reach the server.'));
+      addBtn.disabled = true;
+      modalPrompt('Add a new category', 'e.g. Curries', (name) => {
+        addBtn.disabled = false;
+        if (!name) return;
+        post('/api/categories', { name })
+          .then((res) => {
+            if (!res.ok) { toast(res.error || 'Could not add category'); return; }
+            toast(`Added “${name}”`);
+            state._catManage = true;
+            return refreshCategories().then(() => {
+              load();
+              setTimeout(() => highlightCat(name), 50);
+            });
+          })
+          .catch(() => { toast('Failed to reach the server.'); });
+      });
     });
     manageBtn.addEventListener('click', () => {
       state._catManage = !state._catManage;
@@ -208,13 +292,18 @@ if (document.getElementById('recipes')) {
         empty ? 'Remove' : '—');
       if (empty) {
         del.addEventListener('click', () => {
-          if (!window.confirm(`Remove “${c.name}”?`)) return;
-          post('/api/categories/delete', { id: c.id })
-            .then((res) => {
-              if (!res.ok) toast(res.error || 'Could not remove category');
-              else location.reload();
-            })
-            .catch(() => toast('Failed to reach the server.'));
+          modalConfirm(`Remove “${c.name}”? This category has no recipes.`, (yes) => {
+            if (!yes) return;
+            post('/api/categories/delete', { id: c.id })
+              .then((res) => {
+                if (!res.ok) { toast(res.error || 'Could not remove category'); return; }
+                if (state.cat === c.name) state.cat = '';
+                state._catManage = true;
+                toast(`Removed “${c.name}”`);
+                return refreshCategories().then(() => load());
+              })
+              .catch(() => toast('Failed to reach the server.'));
+          });
         });
       } else {
         del.title = 'Only empty categories can be removed';
@@ -324,6 +413,7 @@ if (document.getElementById('recipes')) {
   }
 
   if (chipsEl.dataset.default) { state.cat = chipsEl.dataset.default; }
+  renderCatChips();
   load();
 }
 

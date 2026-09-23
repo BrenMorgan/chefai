@@ -1475,8 +1475,10 @@ def api_recipes():
     return jsonify([dict(r) for r in rows])
 
 
-@app.route("/api/categories", methods=["POST"])
-def api_category_add():
+@app.route("/api/categories", methods=["GET", "POST"])
+def api_categories():
+    if request.method == "GET":
+        return jsonify(fetch_categories())
     data = request.get_json(silent=True) or {}
     name = str(data.get("name") or "").strip()
     if not name:
@@ -2128,7 +2130,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.22", "categories": fetch_categories(),
+    return {"app_version": "1.13.23", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

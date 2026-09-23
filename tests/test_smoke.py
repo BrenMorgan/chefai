@@ -223,6 +223,9 @@ def test_category_add_flow(client):
     assert r.status_code == 400
     r = client.post("/api/categories", json={"name": "curry night"})
     assert r.status_code == 409
+    listing = client.get("/api/categories").get_json()
+    assert any(c["name"] == "Curry night" and c["emoji"] == "🍛" and c["recipe_count"] == 0
+               for c in listing)
     cats = client.get("/").get_data(as_text=True)
     assert "Curry night" in cats
     assert "\\ud83c\\udf5b" in cats  # 🍛 → \u escape inside the tojson blob
@@ -242,6 +245,7 @@ def test_category_delete_only_empty(client):
     # An empty category removes cleanly.
     r = client.post("/api/categories/delete", json={"id": cid})
     assert r.status_code == 200 and r.get_json()["ok"] is True
+    assert not any(c["id"] == cid for c in client.get("/api/categories").get_json())
 
     r = client.post("/api/categories/delete", json={"id": cid})
     assert r.status_code == 404
