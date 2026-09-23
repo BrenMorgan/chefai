@@ -863,6 +863,7 @@ if (document.getElementById('shop-list')) {
       scanStopCam();
       scanTarget = null;
       scanSheet.hidden = true;
+      load();
     }
 
     scanDone.addEventListener('click', async () => {

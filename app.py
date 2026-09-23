@@ -1748,8 +1748,10 @@ def shopping_price():
     ).fetchall()
     total_qty = sum((r["qty"] or 1) for r in rows)
     per = round(amount / total_qty, 6) if total_qty > 0 else amount
+    # Setting a price means the item's been picked up at the shelf — tick it off
+    # as well so the shopper doesn't have to check it again.
     db.executemany(
-        "UPDATE shopping_items SET price = ? WHERE id = ?",
+        "UPDATE shopping_items SET price = ?, checked = 1 WHERE id = ?",
         [(per, i) for i in ids],
     )
     db.commit()
@@ -1916,7 +1918,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.14", "categories": fetch_categories(),
+    return {"app_version": "1.13.15", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

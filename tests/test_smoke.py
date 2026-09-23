@@ -86,6 +86,25 @@ def test_shopping_price_set(client):
     assert r.status_code == 400
 
 
+def test_shopping_price_auto_checks(client):
+    login(client)
+    client.post("/api/shopping/add", json={"name": "butter", "qty": 1})
+    items = client.get("/api/shopping").get_json()
+    bid = [i for i in items if i["name"] == "butter"][0]["id"]
+    assert [i for i in items if i["id"] == bid][0]["checked"] == 0
+
+    # Setting a price is a "picked up at the shelf" action → auto tick off.
+    client.post("/api/shopping/price", json={"ids": [bid], "price": 5.5})
+    row = [i for i in client.get("/api/shopping").get_json() if i["id"] == bid][0]
+    assert row["checked"] == 1
+
+    # Clearing the price leaves the checked state alone (still shopped).
+    client.post("/api/shopping/price", json={"ids": [bid], "price": None})
+    row = [i for i in client.get("/api/shopping").get_json() if i["id"] == bid][0]
+    assert row["price"] is None
+    assert row["checked"] == 1
+
+
 def test_shopping_price_group_distribution(client):
     login(client)
     client.post("/api/shopping/add", json={"name": "flour", "qty": 2})
