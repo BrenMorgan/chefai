@@ -78,6 +78,7 @@ SEED_CATEGORIES = [
     ("Meat-based", "🥩"),
     ("Chicken", "🍗"),
     ("Fish & seafood", "🐟"),
+    ("Breads & baking", "🍞"),
     ("Vegetarian", "🥬"),
     ("Vegan", "🌱"),
 ]
@@ -309,6 +310,15 @@ _FISH_KW = [
     "lobster", "crayfish", "clams", "octopus", "eel", "whitebait", "fishcake",
 ]
 
+_RECIPE_BAKERY_KW = [
+    "biscuit", "biscuit mix", "scone", "muffin", "muffins", "donut", "donuts",
+    "doughnut", "doughnuts", "banana bread", "sweet bread", "pancake",
+    "pancakes", "waffle", "waffles", "crumpet", "crumpets", "yeast", "flour",
+    "self raising flour", "self-rising flour", "bread flour", "cornflour",
+    "baking powder", "baking soda", "bicarbonate of soda", "shortcrust",
+    "puff pastry", "shortbread", "cookie dough", "cake flour", "jam drops",
+]
+
 _DRINKS_KW = [
     "juice", "soda", "cola", "lemonade", "soft drink", "cordial", "coffee",
     "tea", "beer", "cider", "wine", "water", "sparkling water", "tonic",
@@ -486,6 +496,37 @@ def init_db():
             "INSERT OR IGNORE INTO categories (name, emoji) VALUES (?, ?)",
             (name, emoji),
         )
+
+    # Re-run the recipe guesser on recipes sitting in the old default-fallback
+    # categories so bakery/bread items (biscuits, scones, muffins…) stop
+    # landing under "Vegetarian". Only touches those fallback buckets on
+    # purpose — manual categories (Ben, Bread, School snacks…) are left alone.
+    fallback_ids = [
+        r["id"]
+        for r in db.execute("SELECT id FROM categories WHERE name IN ('Vegetarian', 'Vegan')")
+    ]
+    if fallback_ids:
+        for r in db.execute(
+            f"SELECT r.id, c.name AS cat FROM recipes r JOIN categories c ON c.id=r.category_id"
+            f" WHERE r.category_id IN ({','.join('?' * len(fallback_ids))})",
+            fallback_ids,
+        ):
+            ings = [
+                i["name"] for i in db.execute(
+                    "SELECT name FROM ingredients WHERE recipe_id=?", (r["id"],)
+                )
+            ]
+            guessed = guess_recipe_category(ings)
+            if guessed != r["cat"]:
+                cat_id = db.execute(
+                    "SELECT id FROM categories WHERE name=?", (guessed,)
+                ).fetchone()
+                if cat_id:
+                    db.execute(
+                        "UPDATE recipes SET category_id=? WHERE id=?",
+                        (cat_id["id"], r["id"]),
+                    )
+    db.commit()
 
     has_recipes = db.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
     if not has_recipes:
@@ -1025,6 +1066,8 @@ def guess_recipe_category(ingredients):
         return "Fish & seafood"
     if _kw_match(text, _MEAT_KW + _DELI_KW):
         return "Meat-based"
+    if _kw_match(text, _RECIPE_BAKERY_KW):
+        return "Breads & baking"
     if _kw_match(text, _DAIRY_KW):
         return "Vegetarian"
     return "Vegan"
@@ -1762,7 +1805,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.10", "categories": fetch_categories(),
+    return {"app_version": "1.13.11", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

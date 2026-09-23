@@ -65,7 +65,8 @@ if (document.getElementById('recipes')) {
   const cats = window.INIT_CATEGORIES || [];
 
   cats.forEach((c) => {
-    const b = el('button', `chip${state.cat === c.name ? ' on' : ''}`, `${c.emoji} ${c.name}`);
+    const emoji = catEmoji(c.name, c.emoji);
+    const b = el('button', `chip${state.cat === c.name ? ' on' : ''}`, `${emoji} ${c.name}`);
     b.addEventListener('click', () => {
       state.cat = state.cat === c.name ? '' : c.name;
       chipsEl.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
@@ -89,6 +90,65 @@ if (document.getElementById('recipes')) {
       : '—';
   };
 
+  const CAT_EMOJI_BY_NAME = {
+    ben: '🙂',
+    bread: '🍞',
+    'breads & baking': '🍞',
+    'school snacks': '🎒',
+    pantry: '🛒',
+    'pudding chocolate': '🍮',
+    'midnight snacks': '🌙',
+    'everyday meals': '🍲',
+  };
+
+  function catEmoji(name, dbEmoji) {
+    if (dbEmoji) return dbEmoji;
+    return CAT_EMOJI_BY_NAME[String(name || '').toLowerCase()] || '🏷️';
+  }
+
+  function catGroup(rows) {
+    const groups = new Map();
+    rows.forEach((r) => {
+      const key = r.category_name || 'Other';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    });
+    const frag = document.createDocumentFragment();
+    groups.forEach((list, name) => {
+      const box = el('details', 'catacc');
+      box.open = state._catOpen === name;
+      const sum = el('summary', 'catacc-head');
+      const emoji = catEmoji(name, list[0].category_emoji);
+      sum.appendChild(el('span', 'catacc-emoji', emoji));
+      sum.appendChild(el('span', 'catacc-name', name));
+      sum.appendChild(el('span', 'catacc-count', String(list.length)));
+      box.addEventListener('toggle', () => {
+        state._catOpen = box.open ? name : '';
+      });
+      const body = el('div', 'catacc-body');
+      list.forEach((r) => {
+        const row = el('div', 'catacc-row');
+        const add = el('button', 'badge catacc-add', '🛒');
+        add.dataset.recipe = String(r.id);
+        add.title = 'Add ingredients to shopping list';
+        add.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          addRecipeToShopping(r.id, r.title);
+        });
+        const link = el('a', 'catacc-link', r.title);
+        link.href = `/recipe/${r.id}`;
+        row.appendChild(add);
+        row.appendChild(link);
+        body.appendChild(row);
+      });
+      box.appendChild(sum);
+      box.appendChild(body);
+      frag.appendChild(box);
+    });
+    return frag;
+  }
+
   function card(r) {
     const a = el('a', 'card rcard');
     a.href = `/recipe/${r.id}`;
@@ -110,7 +170,7 @@ if (document.getElementById('recipes')) {
     });
     const title = el('h2', null, r.title);
     const cat = el('div', 'meta');
-    cat.appendChild(el('span', 'chip chip-tag', `${r.category_emoji || '🍽️'} ${r.category_name}`));
+    cat.appendChild(el('span', 'chip chip-tag', `${catEmoji(r.category_name, r.category_emoji)} ${r.category_name}`));
     const metaRow = el('div', 'meta');
     metaRow.appendChild(el('span', null, `🛍 ${r.ingredient_count} ingredients`));
     metaRow.appendChild(el('span', null, `⏱ ${timeFmt(r.prep_time, r.cook_time)}`));
@@ -140,7 +200,11 @@ if (document.getElementById('recipes')) {
           return;
         }
         const frag = document.createDocumentFragment();
-        rows.forEach((r) => frag.appendChild(card(r)));
+        if (state.sort === 'category') {
+          frag.appendChild(catGroup(rows));
+        } else {
+          rows.forEach((r) => frag.appendChild(card(r)));
+        }
         cardsEl.appendChild(frag);
       })
       .catch(() => {

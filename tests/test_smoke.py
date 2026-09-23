@@ -111,6 +111,16 @@ def test_parse_and_metric():
     assert appmod.infer_category("salmon fillet") == "Seafood"
 
 
+def test_recipe_category_bakes_over_vegetarian():
+    g = appmod.guess_recipe_category
+    assert g(["self-rising flour", "milk", "butter"]) == "Breads & baking"
+    assert g(["plain flour", "butter"]) == "Breads & baking"
+    assert g(["banana", "muffins mix", "milk"]) == "Breads & baking"
+    assert g(["chicken", "flour"]) == "Chicken"
+    assert g(["salmon", "flour"]) == "Fish & seafood"
+    assert g(["rice", "vegetables"]) == "Vegan"
+
+
 def test_scan_flow(client, monkeypatch):
     login(client)
 
