@@ -533,7 +533,7 @@ def init_db():
     # bread). Re-runs the guesser on items still sitting in the old buckets.
     if "category" in cols:
         for r in db.execute(
-            "SELECT id, name FROM shopping_items WHERE category IN ('Dairy & Eggs', 'Bakery')"
+            "SELECT id, name, category FROM shopping_items WHERE category IN ('Dairy & Eggs', 'Bakery')"
         ).fetchall():
             guessed = infer_category(r["name"])
             if guessed != r["category"]:
@@ -1932,7 +1932,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.16", "categories": fetch_categories(),
+    return {"app_version": "1.13.17", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
