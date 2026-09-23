@@ -452,7 +452,7 @@ if (document.getElementById('recipes')) {
   }
 
   if (chipsEl.dataset.default) { state.cat = chipsEl.dataset.default; }
-  renderCatChips();
+  refreshCategories().catch(() => renderCatChips());
   load();
 }
 
