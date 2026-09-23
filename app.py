@@ -471,6 +471,14 @@ def init_db():
             created_at TEXT DEFAULT (datetime('now'))
         );
 
+        CREATE TABLE IF NOT EXISTS shopping_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT DEFAULT (datetime('now')),
+            total REAL DEFAULT 0,
+            items TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_history_created ON shopping_history(created_at);
         CREATE INDEX IF NOT EXISTS idx_ingredients_recipe ON ingredients(recipe_id);
         CREATE INDEX IF NOT EXISTS idx_recipes_category ON recipes(category_id);
         """
@@ -1799,6 +1807,10 @@ def shopping_add():
 @app.route("/api/shopping/clear-checked", methods=["POST"])
 def shopping_clear_checked():
     db = get_db()
+    rows = db.execute(
+        "SELECT * FROM shopping_items WHERE checked = 1"
+    ).fetchall()
+    _snapshot_history(db, rows)
     db.execute("DELETE FROM shopping_items WHERE checked = 1")
     db.commit()
     return jsonify({"ok": True})
@@ -1807,6 +1819,8 @@ def shopping_clear_checked():
 @app.route("/api/shopping/clear-all", methods=["POST"])
 def shopping_clear_all():
     db = get_db()
+    rows = db.execute("SELECT * FROM shopping_items").fetchall()
+    _snapshot_history(db, rows)
     db.execute("DELETE FROM shopping_items")
     db.commit()
     return jsonify({"ok": True})
@@ -1827,6 +1841,11 @@ def shopping():
     return render_template("shopping.html")
 
 
+@app.route("/history")
+def history():
+    return render_template("history.html")
+
+
 def _to_price(v):
     if v is None:
         return None
@@ -1835,6 +1854,66 @@ def _to_price(v):
     except (TypeError, ValueError):
         return None
     return round(p, 2) if p >= 0 else None
+
+
+def _snapshot_history(db, rows):
+    """Save a cleared trip's priced items into shopping_history.
+
+    Only products with a real (>0) price are recorded — items without a
+    price (or priced at $0) are dropped, and a clear that deletes nothing
+    priced creates no history row. The stored per-item price is the line
+    total (price × qty), so the bar chart and the summed trip total match
+    what the shopping page shows with sumPrice().
+    """
+    items = []
+    total = 0.0
+    for r in rows:
+        price = r["price"]
+        if price is None:
+            continue
+        line = round(price * (r["qty"] or 1), 2)
+        if line <= 0:
+            continue
+        items.append(
+            {
+                "name": r["name"],
+                "qty": r["qty"],
+                "unit": r["unit"] or "",
+                "category": r["category"] or "Other",
+                "price": line,
+            }
+        )
+        total += line
+    if not items:
+        return
+    db.execute(
+        "INSERT INTO shopping_history (total, items) VALUES (?, ?)",
+        (round(total, 2), json.dumps(items, ensure_ascii=False)),
+    )
+
+
+@app.route("/api/history")
+def api_history():
+    db = get_db()
+    raw = db.execute(
+        "SELECT id, created_at, total, items FROM shopping_history"
+        " ORDER BY created_at DESC, id DESC"
+    ).fetchall()
+    out = []
+    for r in raw:
+        try:
+            items = json.loads(r["items"])
+        except (TypeError, ValueError):
+            items = []
+        out.append(
+            {
+                "id": r["id"],
+                "created_at": r["created_at"],
+                "total": r["total"],
+                "items": items,
+            }
+        )
+    return jsonify(out)
 
 
 def _lookup_off(barcode):
@@ -1937,7 +2016,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.18", "categories": fetch_categories(),
+    return {"app_version": "1.13.19", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

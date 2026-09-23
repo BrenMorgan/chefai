@@ -120,6 +120,65 @@ def test_shopping_price_group_distribution(client):
     assert sum(i["price"] * (i["qty"] or 1) for i in parts) == pytest.approx(12)
 
 
+def _wipe_history():
+    import sqlite3
+    cn = sqlite3.connect(appmod.DB_PATH)
+    cn.execute("DELETE FROM shopping_history")
+    cn.execute("DELETE FROM shopping_items")
+    cn.commit()
+    cn.close()
+
+
+def test_history_clear_checked_snapshot(client):
+    _wipe_history()
+    login(client)
+    client.post("/api/shopping/add", json={"name": "milk", "qty": 2, "unit": "l", "price": 2.5})
+    client.post("/api/shopping/add", json={"name": "bread", "qty": 1, "price": None})
+    items = client.get("/api/shopping").get_json()
+    milk = [i for i in items if i["name"] == "milk"][0]
+    bread = [i for i in items if i["name"] == "bread"][0]
+
+    # Only priced items are recorded; unpriced rows produce no history entry.
+    client.post("/api/shopping/toggle", json={"ids": [bread["id"], milk["id"]], "checked": True})
+    client.post("/api/shopping/clear-checked")
+    hist = client.get("/api/history").get_json()
+    assert isinstance(hist, list) and len(hist) == 1
+    assert hist[0]["total"] == pytest.approx(5.0)  # milk line total = price × qty
+    names = [i["name"] for i in hist[0]["items"]]
+    assert names == ["milk"]
+    assert hist[0]["items"][0]["price"] == pytest.approx(5.0)
+
+
+def test_history_clear_all_snapshot(client):
+    _wipe_history()
+    login(client)
+    client.post("/api/shopping/add", json={"name": "beer", "qty": 1, "unit": "l", "price": 4.5})
+    client.post("/api/shopping/add", json={"name": "glass", "qty": 1, "price": None})
+    client.post("/api/shopping/add", json={"name": "tea", "qty": 1, "price": 0})
+    client.post("/api/shopping/clear-all")
+    hist = client.get("/api/history").get_json()
+    assert len(hist) == 1
+    assert hist[0]["total"] == pytest.approx(4.5)
+    assert [i["name"] for i in hist[0]["items"]] == ["beer"]
+
+
+def test_history_zero_price_only_no_row(client):
+    _wipe_history()
+    login(client)
+    client.post("/api/shopping/add", json={"name": "freebie", "qty": 1, "price": 0})
+    client.post("/api/shopping/clear-all")
+    assert client.get("/api/history").get_json() == []
+
+
+def test_history_page_route(client):
+    login(client)
+    r = client.get("/history")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "hist-prods" in body
+    assert "history.js" in body
+
+
 def test_parse_and_metric():
     name, qty, unit = appmod.parse_ingredient_text("2 lbs ground beef")
     assert name == "ground beef"
@@ -215,6 +274,12 @@ def test_js_global_name_collisions():
         if (m := re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line))
     }
     assert not opt_names, f"options.js must declare no globals (IIFE only): {sorted(opt_names)}"
+    hist_names = {
+        m.group(1)
+        for line in (root / "static" / "history.js").read_text().splitlines()
+        if (m := re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line))
+    }
+    assert not hist_names, f"history.js must declare no globals (IIFE only): {sorted(hist_names)}"
 
 
 def test_options_page(client):

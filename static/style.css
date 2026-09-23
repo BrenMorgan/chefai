@@ -518,6 +518,44 @@ textarea { resize: vertical; min-height: 140px; }
 .empty .big { font-size: 3rem; margin-bottom: 8px; }
 .loader { color: var(--text-dim); text-align: center; padding: 30px 0; }
 
+/* ---------- History page ---------- */
+.hist-chart { padding: 16px; margin-bottom: 16px; }
+.hist-title { font-weight: 700; margin-bottom: 14px; }
+.hist-prods { display: grid; gap: 18px; }
+.hist-prod { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: center; }
+.hist-prod-label { font-size: .85rem; color: var(--text-dim); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-track {
+  display: flex; align-items: flex-end; gap: 6px;
+  height: 110px; padding: 0 4px;
+  border-bottom: 1px solid var(--border);
+}
+.hist-bar {
+  position: relative; flex: 1; min-width: 18px; max-width: 56px;
+  border-radius: 6px 6px 0 0; display: flex; align-items: flex-end; justify-content: center;
+  background: var(--accent); opacity: .9;
+}
+.hist-bar.up { background: var(--accent); opacity: .75; }
+.hist-bar.down { background: var(--ok); }
+.hist-bar.plain { background: var(--text-dim); opacity: .55; }
+.hist-cap {
+  position: absolute; top: -18px; left: -6px; right: -6px; text-align: center;
+  font-size: .62rem; font-weight: 700; color: var(--text-dim);
+}
+.hist-date {
+  position: absolute; bottom: -16px; left: -6px; right: -6px; text-align: center;
+  font-size: .55rem; color: var(--text-dim); white-space: nowrap;
+}
+.hist-session { padding: 10px 4px; }
+.hist-sess-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.hist-sess-date { font-weight: 700; }
+.hist-sess-total { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.hist-item { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; padding: 2px 0; }
+.hist-item-price { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .hist-prod { grid-template-columns: 84px 1fr; }
+  .hist-bar { min-width: 14px; }
+}
+
 .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- Bottom nav (mobile) ---------- */

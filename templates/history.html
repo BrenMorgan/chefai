@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Price history{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Price history</h1>
+  <p class="sub">Cleared shopping trips are saved with their prices — green means the item was cheaper than last time, orange means dearer.</p>
+</section>
+
+<div class="hist-chart card" id="hist-chart" hidden>
+  <div class="hist-title">Price per product</div>
+  <div class="hist-prods" id="hist-prods"></div>
+</div>
+
+<ul id="hist-sessions" class="shop-list card" hidden></ul>
+<div id="hist-empty" class="empty" hidden>
+  No history yet — clear the shopping list and priced items will show up here.
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='history.js') }}"></script>
+{% endblock %}
