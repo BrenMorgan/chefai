@@ -1817,6 +1817,11 @@ def scan():
     return render_template("scan.html")
 
 
+@app.route("/options")
+def options():
+    return render_template("options.html")
+
+
 @app.route("/shopping")
 def shopping():
     return render_template("shopping.html")
@@ -1932,7 +1937,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.17", "categories": fetch_categories(),
+    return {"app_version": "1.13.18", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

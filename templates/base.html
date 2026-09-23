@@ -31,6 +31,7 @@
       <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' }}" data-link>Recipes</a>
       <a href="{{ url_for('shopping') }}" class="{{ 'active' if request.endpoint == 'shopping' }}" data-link>Shopping</a>
       <a href="{{ url_for('scan') }}" class="{{ 'active' if request.endpoint == 'scan' }}" data-link>Scan</a>
+      <a href="{{ url_for('options') }}" class="{{ 'active' if request.endpoint == 'options' }}" data-link>Options</a>
       {% if auth_enabled %}<a href="{{ url_for('logout') }}">Log out</a>{% endif %}
     </div>
   </header>

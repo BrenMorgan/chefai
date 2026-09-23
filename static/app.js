@@ -41,6 +41,52 @@ function sumPrice(parts) {
   return any ? Math.round(total * 100) / 100 : null;
 }
 
+/* ================= Supermarket layouts (per-device, localStorage) =================
+   A "store" is just an ordering of the SAME category names — different
+   supermarkets organise aisles differently as you walk through. The active
+   store determines the group order on the shopping list. Stored per device
+   under `shop_stores`, edited on the /options page.
+*/
+const SHOP_STORES_KEY = 'shop_stores';
+const DEFAULT_STORE_ORDER = ['Produce', 'Eggs & bread', 'Meat & Poultry', 'Dairy',
+                             'Seafood', 'Deli & Chilled', 'Frozen', 'Pantry',
+                             'Drinks', 'Household', 'Other'];
+
+function loadStores() {
+  try {
+    const raw = localStorage.getItem(SHOP_STORES_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    if (data && Array.isArray(data.stores) && data.stores.length &&
+        typeof data.active === 'string') {
+      if (!data.stores.some((s) => s.id === data.active)) {
+        data.active = data.stores[0].id;
+      }
+      return data;
+    }
+  } catch (_) { /* fall through to defaults */ }
+  const def = {
+    active: 'default',
+    stores: [{ id: 'default', name: 'My usual', order: DEFAULT_STORE_ORDER.slice() }],
+  };
+  return def;
+}
+
+function saveStores(data) {
+  try { localStorage.setItem(SHOP_STORES_KEY, JSON.stringify(data)); }
+  catch (_) { /* storage full / private mode — ignore */ }
+}
+
+function activeStore(data) {
+  const d = data || loadStores();
+  return d.stores.find((s) => s.id === d.active) || d.stores[0] || null;
+}
+
+function activeStoreOrder(data) {
+  const s = activeStore(data);
+  const order = s && Array.isArray(s.order) && s.order.length ? s.order : DEFAULT_STORE_ORDER;
+  return order.slice();
+}
+
 /* Add a recipe's ingredients to the shopping list */
 function addRecipeToShopping(id, title) {
   const btn = document.querySelector(`[data-recipe="${id}"]`);
@@ -233,8 +279,6 @@ if (document.getElementById('shop-list')) {
     'Seafood': '🐟', 'Deli & Chilled': '🥓', 'Frozen': '❄️',
     'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴', 'Other': '🧂',
   };
-  const CAT_ORDER = ['Produce', 'Eggs & bread', 'Meat & Poultry', 'Dairy', 'Seafood',
-                     'Deli & Chilled', 'Frozen', 'Pantry', 'Drinks', 'Household', 'Other'];
 
   const fmtQty = (q) => (Number.isInteger(q) ? `${q}` : `${Math.round(q * 100) / 100}`);
   const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
@@ -282,7 +326,7 @@ if (document.getElementById('shop-list')) {
   }
 
   function groupRows(rows) {
-    const order = view === 'recipe' ? [] : CAT_ORDER.filter((c) => rows.some((r) => r.group === c));
+    const order = view === 'recipe' ? [] : activeStoreOrder().filter((c) => rows.some((r) => r.group === c));
     const rest = rows.map((r) => r.group).filter((g) => !order.includes(g));
     order.push(...rest.filter((g, i) => rest.indexOf(g) === i));
     return order
@@ -394,6 +438,31 @@ if (document.getElementById('shop-list')) {
     return li;
   }
 
+  function renderStoreBar() {
+    const bar = document.getElementById('store-bar');
+    const chipsEl = document.getElementById('store-bar-chips');
+    if (!bar || !chipsEl) return;
+    const data = loadStores();
+    if (data.stores.length < 2) { bar.hidden = true; return; }
+    bar.hidden = false;
+    chipsEl.innerHTML = '';
+    data.stores.forEach((s) => {
+      const chip = el('button', 'chip' + (s.id === data.active ? ' on' : ''), `${CAT_EMOJI[s.order[0] || ''] || '🛒'} ${s.name}`);
+      chip.type = 'button';
+      chip.addEventListener('click', () => {
+        data.active = s.id;
+        saveStores(data);
+        renderStoreBar();
+        load();
+      });
+      chipsEl.appendChild(chip);
+    });
+    const opt = el('button', 'chip store-opt', '⚙ Options');
+    opt.type = 'button';
+    opt.addEventListener('click', () => { window.location.href = '/options'; });
+    chipsEl.appendChild(opt);
+  }
+
   function load() {
     fetch('/api/shopping')
       .then((r) => r.json())
@@ -450,6 +519,9 @@ if (document.getElementById('shop-list')) {
       load();
     });
   });
+
+  renderStoreBar();
+  load();
 
   document.getElementById('add-item-form').addEventListener('submit', (e) => {
     e.preventDefault();

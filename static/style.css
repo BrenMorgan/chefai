@@ -404,6 +404,64 @@ textarea { resize: vertical; min-height: 140px; }
 }
 .group-head small { color: var(--text-dim); font-weight: 600; }
 
+/* Store switcher bar (shopping list) */
+.store-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 12px 0 4px;
+}
+.store-bar-label {
+  color: var(--text-dim); font-size: .82rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .06em;
+}
+#store-bar-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.store-bar .chip { cursor: pointer; }
+.store-opt { border-style: dashed; }
+
+/* Options page: supermarket layouts */
+.options-card { padding: 16px; margin-bottom: 24px; }
+.store-list { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.store-card {
+  background: var(--card-2); border: 1px solid var(--border);
+  border-radius: 14px; padding: 10px; transition: border-color .12s ease;
+}
+.store-card.on { border-color: var(--accent); }
+.store-card.dragging {
+  opacity: .55; z-index: 5; transform: scale(1.01);
+  box-shadow: 0 10px 30px rgba(0,0,0,.45);
+  border-color: var(--accent);
+}
+.store-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.store-grip {
+  cursor: grab; touch-action: none; user-select: none;
+  color: var(--text-dim); letter-spacing: -2px; font-size: 1rem; padding: 4px 2px;
+}
+.store-grip:active { cursor: grabbing; }
+.store-name {
+  flex: 1 1 140px; min-width: 0; padding: 8px 10px;
+  background: var(--bg-soft); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  font-family: inherit; font-size: .95rem; font-weight: 700; outline: none;
+}
+.store-name:focus { border-color: var(--accent); }
+.store-aisles {
+  margin: 10px 4px 2px; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px;
+}
+.aisle-row {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 5px 8px;
+}
+.aisle-name { font-size: .85rem; color: var(--text); flex: 1; min-width: 0; }
+.store-row-btn {
+  width: 26px; height: 26px; flex: none;
+  border: 1px solid var(--border); background: var(--bg-soft); color: var(--text-dim);
+  border-radius: 8px; cursor: pointer; font-size: .7rem; line-height: 1;
+  display: grid; place-items: center; padding: 0;
+}
+.store-row-btn:hover { color: var(--accent); border-color: var(--accent); }
+.store-move { width: 34px; height: 30px; }
+
 .shop-list li.mrow {
   position: relative; cursor: pointer;
   display: grid; grid-template-columns: auto auto 1fr auto auto;
@@ -628,7 +686,7 @@ textarea { resize: vertical; min-height: 140px; }
 
   html, body { background: #fff !important; color: #16150f !important; }
 
-  .topbar, .crumbs, .hero, .addform, .viewbar, .list-toolbar, .detail-actions,
+  .topbar, .crumbs, .hero, .addform, .viewbar, .store-bar, .list-toolbar, .detail-actions,
   .js-back, .toast, #toast, .badge, .expand, .del, .seg, .hint, .searchbar,
   .chips, #sort, .import-bar, .loader, .btn, .seg-btn, .scanrow, .sheet, .float-total, .pricebtn { display: none !important; }
 

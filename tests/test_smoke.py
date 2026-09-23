@@ -205,6 +205,25 @@ def test_js_global_name_collisions():
     # function-over-function redeclaration.
     fatal = sorted(scan_names & app_names - {"toast"})
     assert not fatal, f"scan.js redeclares app.js globals: {fatal}"
+    # options.js is loaded alongside app.js on /options; it must be wrapped in
+    # an IIFE so it contributes no globals (avoids the same class of collision).
+    # `_global_names` can't tell IIFE-internals from Annex-B blocks, so check
+    # only column-0 declarators (a real global in options.js would sit there).
+    opt_names = {
+        m.group(1)
+        for line in (root / "static" / "options.js").read_text().splitlines()
+        if (m := re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line))
+    }
+    assert not opt_names, f"options.js must declare no globals (IIFE only): {sorted(opt_names)}"
+
+
+def test_options_page(client):
+    login(client)
+    r = client.get("/options")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "store-list" in body
+    assert "options.js" in body
 
 
 def test_vision_route_no_key(client):

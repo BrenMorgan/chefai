@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Options{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Options</h1>
+  <p class="sub">Supermarket layouts — set the aisle order each store uses.</p>
+</section>
+
+<div class="card options-card">
+  <p class="hint">Reorder stores to match the order you pick them on the shopping list. Tap the ▲/▼ arrows inside a store to set where that aisle appears in that supermarket.</p>
+  <div id="store-list" class="store-list"></div>
+  <button id="add-store" class="btn btn-ghost" type="button">+ Add supermarket</button>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='options.js') }}"></script>{% endblock %}
