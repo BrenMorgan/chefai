@@ -1,4 +1,19 @@
 /* Shared helpers */
+(function () {
+  // New service worker activated (a newer app version is live) — reload once
+  // so backgrounded/restored PWA sessions don't run a stale bundle.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const v = e.data && e.data.type === 'CHEFAI_SW' && e.data.version;
+      if (!v) return;
+      const key = 'chefai_sw_' + v;
+      if (localStorage.getItem(key) === '1') return;
+      localStorage.setItem(key, '1');
+      location.reload();
+    });
+  }
+})();
+
 function el(tag, cls, text) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -295,7 +310,8 @@ if (document.getElementById('recipes')) {
       ren.title = 'Rename category';
       ren.addEventListener('click', () => {
         modalPrompt('Rename category', c.name, (newName) => {
-          if (!newName || newName === c.name) return;
+          if (!newName) { toast('Name cannot be empty'); return; }
+          if (newName === c.name) { toast('Name unchanged'); return; }
           post('/api/categories/rename', { id: c.id, name: newName })
             .then((res) => {
               if (!res.ok) { toast(res.error || 'Could not rename category'); return; }

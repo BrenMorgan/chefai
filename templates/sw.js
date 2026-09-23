@@ -1,4 +1,4 @@
-const CACHE = 'recipe-box-v46';
+const CACHE = 'recipe-box-v47';
 const CORE = ['/static/style.css', '/static/app.js', '/static/scan.js'];
 
 self.addEventListener('install', (e) => {
@@ -9,7 +9,11 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    ).then(() => self.clients.claim()).then(() =>
+      self.clients.matchAll({ type: 'window' }).then((cs) =>
+        cs.forEach((c) => c.postMessage({ type: 'CHEFAI_SW', version: CACHE }))
+      )
+    )
   );
 });
 

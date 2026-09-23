@@ -70,5 +70,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='vendor/tesseract.min.js') }}"></script>
-<script src="{{ url_for('static', filename='scan.js') }}"></script>
+<script src="{{ url_for('static', filename='scan.js') }}?v={{ app_version }}"></script>
 {% endblock %}
