@@ -566,9 +566,8 @@ textarea { resize: vertical; min-height: 140px; }
 
 /* ---------- History page ---------- */
 .hist-chart { padding: 16px; margin-bottom: 16px; }
-.hist-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-.hist-title { font-weight: 700; }
-.hist-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+.hist-toolbar { display: flex; justify-content: flex-end; gap: 8px; margin: 2px 0 10px; }
+.hist-title { font-weight: 700; margin-bottom: 12px; }
 .hist-clear { color: var(--danger); border-color: rgba(226, 92, 92, .35); }
 .hist-clear:hover { background: rgba(226, 92, 92, .12); color: var(--danger); }
 .hist-ranges { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 12px; }
