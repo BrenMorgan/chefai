@@ -1,18 +1,16 @@
 /* ================= History: cleared-trip price chart =================
    Loaded on /history alongside app.js, so this must stay a pure IIFE with
    zero column-0 declarations (see test_js_global_name_collisions).
-   One compact sparkline per product: the price trend across trips stays
-   readable however many trips accumulate (a bar-per-purchase layout with
-   captions overlapped after just a couple of trips). Dots are green when a
-   price was cheaper than the last trip, orange when dearer, grey for first.
+   One compact sparkline per product; tapping/clicking a row expands that
+   product's per-trip breakdown (date + price) inline. Dots are green when
+   a price was cheaper than the last trip, orange when dearer, grey = first.
 */
 (function () {
   'use strict';
   const chart = document.getElementById('hist-chart');
   const prodsEl = document.getElementById('hist-prods');
-  const sessionsEl = document.getElementById('hist-sessions');
   const emptyEl = document.getElementById('hist-empty');
-  if (!prodsEl || !sessionsEl) return;
+  if (!prodsEl) return;
 
   const money = (v) =>
     new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' }).format(v || 0);
@@ -64,102 +62,99 @@
       (s.items || []).forEach((it) => {
         const key = norm(it.name);
         if (!perProduct.has(key)) perProduct.set(key, []);
-        perProduct.get(key).push({ ...it, created_at: s.created_at, session: s.id });
+        perProduct.get(key).push({ ...it, created_at: s.created_at });
       });
     });
 
     chart.hidden = false;
     prodsEl.innerHTML = '';
     let drew = false;
-    perProduct.forEach((purchases, key) => {
+    perProduct.forEach((purchases) => {
       const ordered = purchases.slice()
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      if (!ordered.length) return;
       let maxPrice = 0;
       const bars = ordered.map((p, i) => {
         const prev = i > 0 ? ordered[i - 1].price : null;
         let cls = 'hist-dot plain';
         if (prev !== null) cls = p.price < prev ? 'hist-dot down' : 'hist-dot up';
         maxPrice = Math.max(maxPrice, p.price);
-        return { name: p.name, price: p.price, date: p.created_at, cls };
+        return { name: p.name, price: p.price, date: p.created_at,
+                 qty: p.qty, unit: p.unit, cls };
       });
-      if (!bars.length) return;
       drew = true;
-      const block = document.createElement('div');
-      block.className = 'hist-prod';
-      const label = document.createElement('div');
+
+      const row = document.createElement('details');
+      row.className = 'hist-prod';
+      const head = document.createElement('summary');
+      head.className = 'hist-prod-head';
+      const label = document.createElement('span');
       label.className = 'hist-prod-label';
       label.textContent = bars[0].name;
       label.title = bars[0].name;
-      block.appendChild(label);
-      block.appendChild(sparkline({ bars, maxPrice }));
-      const last = bars[bars.length - 1];
-      const prevPrice = bars.length > 1 ? bars[bars.length - 2].price : null;
-      const right = document.createElement('div');
+      head.appendChild(label);
+      head.appendChild(sparkline({ bars, maxPrice }));
+      const right = document.createElement('span');
       right.className = 'hist-prod-right';
-      const price = document.createElement('div');
+      const price = document.createElement('span');
       price.className = 'hist-prod-price';
-      price.textContent = money(last.price);
+      price.textContent = money(bars[bars.length - 1].price);
       right.appendChild(price);
-      if (prevPrice !== null && prevPrice !== last.price) {
-        const delta = document.createElement('div');
-        delta.className = 'hist-delta ' + (last.price < prevPrice ? 'down' : 'up');
-        delta.textContent = (last.price < prevPrice ? '▼ ' : '▲ ')
-          + money(Math.abs(last.price - prevPrice));
+      const prevPrice = bars.length > 1 ? bars[bars.length - 2].price : null;
+      if (prevPrice !== null && prevPrice !== bars[bars.length - 1].price) {
+        const delta = document.createElement('span');
+        delta.className = 'hist-delta '
+          + (bars[bars.length - 1].price < prevPrice ? 'down' : 'up');
+        delta.textContent = (bars[bars.length - 1].price < prevPrice ? '▼ ' : '▲ ')
+          + money(Math.abs(bars[bars.length - 1].price - prevPrice));
         right.appendChild(delta);
       }
-      block.appendChild(right);
-      prodsEl.appendChild(block);
+      head.appendChild(right);
+      const caret = document.createElement('span');
+      caret.className = 'hist-caret';
+      caret.textContent = '▾';
+      caret.setAttribute('aria-hidden', 'true');
+      head.appendChild(caret);
+      row.appendChild(head);
+
+      const det = document.createElement('ul');
+      det.className = 'hist-det';
+      bars.forEach((b) => {
+        const li = document.createElement('li');
+        const qtyTxt = `${b.qty != null ? ' ×' + b.qty : ''}${b.unit ? ' ' + b.unit : ''}`;
+        if (qtyTxt.trim()) {
+          const qe = document.createElement('span');
+          qe.className = 'hist-det-qty';
+          qe.textContent = qtyTxt.trim();
+          li.appendChild(qe);
+        }
+        const dt = document.createElement('span');
+        dt.className = 'hist-det-date';
+        dt.textContent = localDate(b.date);
+        li.appendChild(dt);
+        const pc = document.createElement('span');
+        pc.className = 'hist-det-price '
+          + (b.cls === 'hist-dot plain' ? 'plain' : b.cls.split(' ')[1]);
+        pc.textContent = money(b.price);
+        li.appendChild(pc);
+        det.appendChild(li);
+      });
+      row.appendChild(det);
+      prodsEl.appendChild(row);
     });
     return drew;
-  }
-
-  function buildSessions(sessions) {
-    sessionsEl.innerHTML = '';
-    sessions.forEach((s) => {
-      const li = document.createElement('li');
-      li.className = 'hist-session';
-      const head = document.createElement('div');
-      head.className = 'hist-sess-head';
-      const dt = document.createElement('span');
-      dt.className = 'hist-sess-date';
-      dt.textContent = localDate(s.created_at);
-      head.appendChild(dt);
-      const total = document.createElement('span');
-      total.className = 'hist-sess-total';
-      total.textContent = money(s.total);
-      head.appendChild(total);
-      li.appendChild(head);
-      (s.items || []).forEach((it) => {
-        const row = document.createElement('div');
-        row.className = 'hist-item';
-        const nm = document.createElement('span');
-        nm.className = 'hist-item-name';
-        nm.textContent = `${it.name}${it.qty != null ? ` ×${it.qty}` : ''}${it.unit ? ' ' + it.unit : ''}`;
-        row.appendChild(nm);
-        const pc = document.createElement('span');
-        pc.className = 'hist-item-price';
-        pc.textContent = money(it.price);
-        row.appendChild(pc);
-        li.appendChild(row);
-      });
-      sessionsEl.appendChild(li);
-    });
-    sessionsEl.hidden = false;
   }
 
   fetch('/api/history')
     .then((r) => r.json())
     .then((sessions) => {
-      const drew = buildChart(sessions);
-      if (sessions.length) buildSessions(sessions);
-      if (!drew) {
+      if (!buildChart(sessions)) {
         chart.hidden = true;
         emptyEl.hidden = false;
       }
     })
     .catch(() => {
       chart.hidden = true;
-      sessionsEl.hidden = true;
       emptyEl.textContent = 'Could not reach the server.';
       emptyEl.hidden = false;
     });
