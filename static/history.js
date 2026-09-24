@@ -202,6 +202,27 @@
     });
   }
 
+  const clearBtn = document.getElementById('hist-clear');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      if (!modalConfirm) return;
+      modalConfirm(
+        'Delete ALL price history? Every recorded trip and price is permanently removed — this cannot be undone.',
+        (yes) => {
+          if (!yes) return;
+          fetch('/api/history/clear', { method: 'POST' })
+            .then((r) => r.json())
+            .then(() => {
+              allSessions = [];
+              render();
+              toast('Price history cleared.');
+            })
+            .catch(() => toast('Could not clear history — check connection.'));
+        }
+      );
+    });
+  }
+
   fetch('/api/history')
     .then((r) => r.json())
     .then((sessions) => {

@@ -170,6 +170,17 @@ def test_history_zero_price_only_no_row(client):
     assert client.get("/api/history").get_json() == []
 
 
+def test_history_clear_endpoint(client):
+    _wipe_history()
+    login(client)
+    client.post("/api/shopping/add", json={"name": "milk", "qty": 1, "price": 3.5})
+    client.post("/api/shopping/clear-all")
+    assert len(client.get("/api/history").get_json()) == 1
+    r = client.post("/api/history/clear")
+    assert r.status_code == 200 and r.get_json()["ok"] is True
+    assert client.get("/api/history").get_json() == []
+
+
 def test_history_page_route(client):
     login(client)
     r = client.get("/history")

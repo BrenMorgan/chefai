@@ -2220,6 +2220,14 @@ def api_history():
     return jsonify(out)
 
 
+@app.route("/api/history/clear", methods=["POST"])
+def api_history_clear():
+    db = get_db()
+    db.execute("DELETE FROM shopping_history")
+    db.commit()
+    return jsonify({"ok": True})
+
+
 def _lookup_off(barcode):
     try:
         r = requests.get(
@@ -2320,7 +2328,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.35", "categories": fetch_categories(),
+    return {"app_version": "1.13.36", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

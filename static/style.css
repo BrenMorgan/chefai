@@ -566,7 +566,11 @@ textarea { resize: vertical; min-height: 140px; }
 
 /* ---------- History page ---------- */
 .hist-chart { padding: 16px; margin-bottom: 16px; }
-.hist-title { font-weight: 700; margin-bottom: 14px; }
+.hist-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.hist-title { font-weight: 700; }
+.hist-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+.hist-clear { color: var(--danger); border-color: rgba(226, 92, 92, .35); }
+.hist-clear:hover { background: rgba(226, 92, 92, .12); color: var(--danger); }
 .hist-ranges { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 12px; }
 .hist-ranges button {
   padding: 5px 12px; border-radius: 999px;
@@ -598,6 +602,21 @@ textarea { resize: vertical; min-height: 140px; }
 .hist-delta.down { color: var(--ok); }
 .hist-caret { color: var(--text-dim); font-size: .7rem; text-align: center; transition: transform .15s ease; }
 .hist-prod[open] .hist-caret { transform: rotate(180deg); }
+@media print {
+  .hist-toolbar, .hist-ranges, .hist-caret { display: none !important; }
+  .hist-prods { display: block !important; }
+  .hist-prod { border-bottom: 1px dotted #ccc; break-inside: avoid; }
+  .hist-prod-head, .hist-prod, .hist-det {
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .hist-prod-head { grid-template-columns: 1fr 150px auto auto; gap: 14px; padding: 7px 0; }
+  .hist-prod-label { color: #16150f !important; white-space: nowrap; }
+  .hist-spark { width: 150px; }
+  .hist-prod-price { color: #16150f !important; }
+  .hist-delta.up { color: #2e7d32 !important; }
+  .hist-delta.down { color: #e9643a !important; }
+  .hist-det { display: none !important; }
+}
 .hist-det {
   list-style: none; margin: 0 0 10px; padding: 6px 10px;
   background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
