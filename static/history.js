@@ -4,12 +4,14 @@
    One compact sparkline per product; tapping/clicking a row expands that
    product's per-trip breakdown (date + price) inline. Dots are green when
    a price was cheaper than the last trip, orange when dearer, grey = first.
+   Chips at the top filter the window (All / 1 mo / 3 mo / 6 mo / 1 yr).
 */
 (function () {
   'use strict';
   const chart = document.getElementById('hist-chart');
   const prodsEl = document.getElementById('hist-prods');
   const emptyEl = document.getElementById('hist-empty');
+  const rangesEl = document.getElementById('hist-ranges');
   if (!prodsEl) return;
 
   const money = (v) =>
@@ -21,6 +23,36 @@
     if (isNaN(d)) return ts;
     return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   };
+
+  // Trim supermarket-name noise down to the core product description.
+  // e.g. "middle bacon rashers, cut in thin strips crossways" -> "bacon"
+  //      "1/4 cup) sour cream" -> "sour cream"
+  //      "chicken breast fillets" -> "chicken breast"
+  function shorten(name) {
+    let s = String(name || '').trim();
+    if (!s) return s;
+    // leading measurement debris, e.g. "1/4 cup)" / "1 1/2 tbsp"
+    s = s.replace(/^\s*(?:[\d.]+\s+)?[\d./]+\s*(?:cup|cups|tbsp|tsp|g|kg|ml|l|oz|lb)s?\.?\s*\)?/i, '');
+    s = s.replace(/^\s*\(/, '');
+    // trailing/prep phrases after a comma
+    s = s.replace(/,\s*(?:cut in thin strips crossways|(?:finely\s+)?(?:chopped|crushed|diced|minced|grated|sliced|shredded|halved|peeled|mashed))/gi, '');
+    // leading prep adjectives
+    s = s.replace(/^\s*(?:finely\s+)?(?:chopped|crushed|diced|minced|grated|sliced|shredded|fresh)\s+/i, '');
+    s = s.replace(/^fresh\s+/i, '');
+    // packaging / portion form words
+    s = s.replace(/\b(?:rasher|rashers|fillets|fillet|cloves?|slices?|strips?|pieces?|sticks?|halves|thick)\b/gi, ' ');
+    // common over-specific descriptors
+    s = s.replace(/\b(?:middle|streaky|rindless|shortcut)\s+bacon\b/gi, 'bacon');
+    s = s.replace(/\bbrown\s+onion\b/gi, 'onion');
+    s = s.replace(/\bsalt-reduced\s+/i, '');
+    s = s.replace(/\s{2,}/g, ' ').replace(/\s+([),.])\s*/g, '$1 ').trim();
+    s = s.replace(/^[,)\s]+|[,)\s]+$/g, '');
+    return s;
+  }
+
+  const shortenKey = (name) => norm(shorten(name));
+  let allSessions = [];
+  let rangeMonths = null;
 
   function sparkline(row) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -60,7 +92,7 @@
     const allTrips = sessions.slice().reverse(); // oldest -> newest
     allTrips.forEach((s) => {
       (s.items || []).forEach((it) => {
-        const key = norm(it.name);
+        const key = shortenKey(it.name);
         if (!perProduct.has(key)) perProduct.set(key, []);
         perProduct.get(key).push({ ...it, created_at: s.created_at });
       });
@@ -90,7 +122,7 @@
       head.className = 'hist-prod-head';
       const label = document.createElement('span');
       label.className = 'hist-prod-label';
-      label.textContent = bars[0].name;
+      label.textContent = shorten(bars[0].name);
       label.title = bars[0].name;
       head.appendChild(label);
       head.appendChild(sparkline({ bars, maxPrice }));
@@ -145,13 +177,45 @@
     return drew;
   }
 
+  function render() {
+    const cutoff = rangeMonths == null ? null
+      : new Date(Date.now() - rangeMonths * 30.44 * 24 * 60 * 60 * 1000).toISOString();
+    const sessions = cutoff ? allSessions.filter((s) =>
+      String(s.created_at).replace(' ', 'T').replace(/Z?$/, 'Z') >= cutoff)
+      : allSessions.slice();
+    const drew = buildChart(sessions);
+    if (drew) {
+      chart.hidden = false;
+      emptyEl.hidden = true;
+      return;
+    }
+    chart.hidden = true;
+    emptyEl.hidden = false;
+    if (!allSessions.length) {
+      emptyEl.textContent = 'No history yet — clear the shopping list and priced items will show up here.';
+    } else if (!sessions.length) {
+      emptyEl.textContent = 'No priced trips in the selected period.';
+    } else {
+      emptyEl.textContent = 'No priced items found.';
+    }
+  }
+
+  if (rangesEl) {
+    rangesEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-months]');
+      if (!btn) return;
+      rangeMonths = btn.dataset.months === '' ? null : Number(btn.dataset.months);
+      rangesEl.querySelectorAll('button[data-months]').forEach((b) =>
+        b.classList.toggle('on', b === btn));
+      render();
+    });
+  }
+
   fetch('/api/history')
     .then((r) => r.json())
     .then((sessions) => {
-      if (!buildChart(sessions)) {
-        chart.hidden = true;
-        emptyEl.hidden = false;
-      }
+      allSessions = sessions || [];
+      render();
     })
     .catch(() => {
       chart.hidden = true;

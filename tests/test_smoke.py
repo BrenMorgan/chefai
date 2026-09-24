@@ -387,6 +387,51 @@ def test_options_page(client):
     assert "options.js" in body
 
 
+NODE_BIN = os.environ.get("NODE", "node")
+
+
+def _node_available():
+    import shutil
+    return shutil.which(NODE_BIN) is not None or os.path.exists(NODE_BIN)
+
+
+def _run_shorten_cases():
+    root = Path(__file__).resolve().parent.parent
+    src = (root / "static" / "history.js").read_text()
+    start = src.index("function shorten(name) {")
+    end = src.index("const shortenKey")
+    fn = src[start:end]
+    cases = [
+        "middle bacon rashers, cut in thin strips crossways",
+        "1/4 cup) sour cream",
+        "chicken breast fillets",
+        "garlic clove, crushed",
+        "brown onion, finely chopped",
+        "chopped fresh dill",
+        "1/2 cup) salt-reduced chicken stock",
+    ]
+    expected = ["bacon", "sour cream", "chicken breast", "garlic",
+                "onion", "dill", "chicken stock"]
+    script = f"{fn}\nconst cases={cases!r};\nconst exp={expected!r};\n" \
+        "for (let i=0;i<cases.length;i++){" \
+        "const got=shorten(cases[i]);" \
+        "if(got!==exp[i]){console.error(cases[i] , '->', got, 'expected', exp[i]);process.exit(1);}}" \
+        "console.log('shorten OK');"
+    import subprocess
+    if not _node_available():
+        raise RuntimeError("node not available")
+    return subprocess.check_output([NODE_BIN, "-e", script],
+                                   cwd=root, text=True)
+
+
+def test_history_shorten_names():
+    try:
+        out = _run_shorten_cases()
+    except RuntimeError:
+        pytest.skip("node not available on PATH (set NODE env to test)")
+    assert "shorten OK" in out
+
+
 def test_vision_route_no_key(client):
     login(client)
     r = client.post(

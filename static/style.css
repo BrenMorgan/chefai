@@ -567,6 +567,16 @@ textarea { resize: vertical; min-height: 140px; }
 /* ---------- History page ---------- */
 .hist-chart { padding: 16px; margin-bottom: 16px; }
 .hist-title { font-weight: 700; margin-bottom: 14px; }
+.hist-ranges { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 12px; }
+.hist-ranges button {
+  padding: 5px 12px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--border);
+  color: var(--text-dim); font-size: .8rem; font-weight: 600;
+  cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: all .15s ease;
+}
+.hist-ranges button:hover { color: var(--text); border-color: #4a4752; }
+.hist-ranges button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .hist-prods { display: grid; gap: 4px; }
 .hist-prod { border-bottom: 1px dashed var(--border); }
 .hist-prod:last-child { border-bottom: 0; }
