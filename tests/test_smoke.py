@@ -413,3 +413,109 @@ def test_vision_route_rejects_empty_image(client, monkeypatch):
     r = client.post("/api/ocr/vision", json={"image": "data:image/png;base64,"})
     assert r.status_code == 400
     assert "empty image" in r.get_json()["error"]
+
+
+def test_jsonld_dict_ingredients_and_title_fallback():
+    html = """
+    <html><head>
+      <meta property="og:title" content="Squash Soup From Page">
+      <script type="application/ld+json">
+      {"@context": "https://schema.org",
+       "@type": "Recipe",
+       "recipeIngredient": ["1 onion", {"@type": "Thing", "name": "2 sticks celery"},
+                             {"text": "1 l stock"}],
+       "recipeInstructions": "Chop it.\\nSimmer it.",
+       "recipeYield": "4 servings"}
+      </script>
+    </head></html>"""
+    rec = appmod._jsonld_from_html(html, "https://example.com/soup")
+    assert rec is not None
+    assert rec["title"] == "Squash Soup From Page"
+    assert rec["ingredients"] == ["1 onion", "2 sticks celery", "1 l stock"]
+    assert rec["instructions"] == "Chop it.\nSimmer it."
+    assert rec["yields"] == 4
+
+
+def test_jsonld_steps_missing_yet_name_present():
+    html = """
+    <script type="application/ld+json">
+    {"@type": "Recipe", "name": "No Steps Dish",
+     "recipeInstructions": "Just do the thing.",
+     "recipeIngredient": ["x"], "recipeYield": "2 serves"}
+    </script>"""
+    rec = appmod._jsonld_from_html(html, "https://example.com/nosteps")
+    assert rec and rec["title"] == "No Steps Dish" and rec["instructions"] == "Just do the thing."
+
+
+def test_microdata_recipe_fallback():
+    html = """
+    <div itemprop="name" itemtype="https://schema.org/Recipe" itemscope>
+      <h2 itemprop="name">Old School Meatloaf</h2>
+      <span itemprop="recipeIngredient">1 kg beef mince</span>
+      <span itemprop="recipeIngredient">1 onion, diced</span>
+      <span itemprop="recipeYield">6 people</span>
+      <div itemprop="recipeInstructions">
+        <ol>
+          <li>Mix it all together.</li>
+          <li>Bake at 180C.</li>
+        </ol>
+      </div>
+    </div>"""
+    rec = appmod._microdata_recipe(html, "https://example.com/meatloaf")
+    assert rec is not None
+    assert rec["title"] == "Old School Meatloaf"
+    assert rec["ingredients"] == ["1 kg beef mince", "1 onion, diced"]
+    assert "Mix it all together." in rec["instructions"]
+    assert "Bake at 180C." in rec["instructions"]
+    assert rec["yields"] == 6
+
+
+def test_fetch_reason_reports_blocking_status():
+    class FakeExc(RuntimeError):
+        def __init__(self):
+            super().__init__("fake")
+            self.response = type("R", (), {"status_code": 403})()
+
+    reason = appmod._fetch_reason(FakeExc(), "chrome")
+    assert "403" in reason and "blocking" in reason
+    reason = appmod._fetch_reason(RuntimeError("connection reset"), "requests")
+    assert "connection reset" in reason and "requests" in reason
+
+
+def test_fetch_page_raises_when_all_clients_fail(monkeypatch):
+    def fake_get(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(appmod, "cffi_requests", type(
+        "FakeCffi", (), {"get": staticmethod(fake_get)}))
+    monkeypatch.setattr(appmod, "requests", type(
+        "FakeReq", (), {"get": staticmethod(fake_get)}))
+    try:
+        appmod.fetch_page("https://example.com/x")
+    except RuntimeError as e:
+        assert "boom" in str(e) and "chrome" in str(e)
+    else:
+        raise AssertionError("expected RuntimeError")
+
+
+def test_import_analyze_reports_fetch_failure(client, monkeypatch):
+    login(client)
+
+    def boom(url):
+        raise RuntimeError("HTTP 404 via chrome; HTTP 404 via safari")
+
+    monkeypatch.setattr(appmod, "fetch_page", boom)
+    r = client.post("/api/import/analyze",
+                    json={"url": "https://example.com/not-there"})
+    body = r.get_json()
+    assert r.status_code == 422
+    assert body["ok"] is False
+    assert "HTTP 404" in body["error"]
+
+    def boom503(url):
+        raise RuntimeError("HTTP 503 via chrome")
+
+    monkeypatch.setattr(appmod, "fetch_page", boom503)
+    r = client.post("/api/import/analyze",
+                    json={"url": "https://example.com/back"})
+    assert "HTTP 503" in r.get_json()["error"]

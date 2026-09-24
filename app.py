@@ -909,8 +909,30 @@ def _first_image(field):
     return None
 
 
+def _fetch_reason(exc, client):
+    """Turn a request exception into a short human-readable reason."""
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status is not None:
+        if status in (401, 403, 429):
+            return (f"HTTP {status} via {client} - the site seems to be "
+                    f"blocking the importer")
+        return f"HTTP {status} via {client}"
+    msg = " ".join(str(exc).split())
+    if not msg:
+        msg = type(exc).__name__
+    if len(msg) > 100:
+        msg = msg[:97] + "..."
+    return f"{msg} (via {client})"
+
+
 def fetch_page(url):
-    """Fetch a page's HTML, impersonating a browser to dodge bot blocks."""
+    """Fetch a page's HTML, impersonating a browser to dodge bot blocks.
+
+    Tries several browser fingerprints then the plain requests client, and
+    raises a RuntimeError with a readable combined reason when every attempt
+    fails.
+    """
     headers = dict(IMPORT_HEADERS)
     headers.update({
         "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,"
@@ -918,19 +940,28 @@ def fetch_page(url):
         "Accept-Language": "en-US,en;q=0.9",
         "Upgrade-Insecure-Requests": "1",
     })
+    reasons = []
     if cffi_requests is not None:
+        for fingerprint in ("chrome", "safari", "firefox"):
+            try:
+                r = cffi_requests.get(url, impersonate=fingerprint,
+                                      headers=headers, timeout=IMPORT_TIMEOUT,
+                                      allow_redirects=True)
+                r.raise_for_status()
+                return r.text, str(r.url)
+            except Exception as exc:
+                reasons.append(_fetch_reason(exc, fingerprint))
+    if requests is not None:
         try:
-            r = cffi_requests.get(url, impersonate="chrome", headers=headers,
-                                  timeout=IMPORT_TIMEOUT, allow_redirects=True)
-            r.raise_for_status()
-            return r.text, str(r.url)
-        except Exception:
-            pass
-    if requests is None:
+            resp = requests.get(url, headers=headers, timeout=IMPORT_TIMEOUT,
+                                allow_redirects=True)
+            resp.raise_for_status()
+            return resp.text, resp.url
+        except Exception as exc:
+            reasons.append(_fetch_reason(exc, "requests"))
+    if not reasons:
         raise RuntimeError("no HTTP client available")
-    resp = requests.get(url, headers=headers, timeout=IMPORT_TIMEOUT)
-    resp.raise_for_status()
-    return resp.text, resp.url
+    raise RuntimeError("; ".join(reasons))
 
 
 def og_image_from_html(html, base):
@@ -944,6 +975,23 @@ def og_image_from_html(html, base):
         if meta and meta.get("content"):
             return _abs_url(meta["content"], base)
     return None
+
+
+def _recipe_title(recipe, html):
+    """Recipe name from JSON-LD, falling back to og:title then <title>."""
+    name = (recipe.get("name") or "").strip()
+    if name:
+        return name
+    if BeautifulSoup is None or not html:
+        return ""
+    soup = BeautifulSoup(html, "html.parser")
+    for attrs in ({"property": "og:title"}, {"name": "twitter:title"},
+                  {"name": "title"}):
+        meta = soup.find("meta", attrs=attrs)
+        if meta and meta.get("content", "").strip():
+            return meta["content"].strip()
+    title = soup.find("title")
+    return " ".join(title.get_text(" ", strip=True).split()) if title else ""
 
 
 def _jsonld_from_html(html, url):
@@ -993,8 +1041,21 @@ def _jsonld_from_html(html, url):
     ingredients = recipe.get("recipeIngredient") or recipe.get("ingredients") or []
     if isinstance(ingredients, str):
         ingredients = [ingredients]
+    elif isinstance(ingredients, dict):
+        ingredients = [ingredients]
     if not steps or not ingredients:
         return None
+
+    title = _recipe_title(recipe, html)
+    if not title:
+        return None
+    clean_ingredients = []
+    for x in ingredients:
+        if isinstance(x, dict):
+            x = (x.get("text") or x.get("name") or x.get("@value") or "").strip()
+        x = str(x).strip()
+        if x:
+            clean_ingredients.append(x)
 
     yield_v = recipe.get("recipeYield")
     servings = None
@@ -1006,8 +1067,8 @@ def _jsonld_from_html(html, url):
             servings = int(m.group(0))
 
     return {
-        "title": (recipe.get("name") or "").strip(),
-        "ingredients": [str(x).strip() for x in ingredients if str(x).strip()],
+        "title": title,
+        "ingredients": clean_ingredients,
         "instructions": "\n".join(steps),
         "image": _first_image(recipe.get("image")),
         "og_image": og_image_from_html(html, url),
@@ -1015,6 +1076,88 @@ def _jsonld_from_html(html, url):
         "prep": _parse_duration(recipe.get("prepTime")),
         "cook": _parse_duration(recipe.get("cookTime")),
         "category": recipe.get("recipeCategory") or "",
+    }
+
+
+def _microdata_value(el):
+    """Value of a microdata element: content attr, nested meta, else text."""
+    if el is None:
+        return ""
+    c = el.get("content")
+    if c and str(c).strip():
+        return str(c).strip()
+    meta = el.find("meta", attrs={"content": True})
+    if meta and meta.get("content", "").strip():
+        return meta["content"].strip()
+    return " ".join(el.get_text(" ", strip=True).split())
+
+
+def _microdata_recipe(html, url):
+    """Fallback: parse schema.org microdata (itemtype=*Recipe*)."""
+    if BeautifulSoup is None or not html:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    root = None
+    best = -1
+    for el in soup.find_all(attrs={"itemtype": True}):
+        if "recipe" in (el.get("itemtype") or "").lower():
+            n = len(el.find_all(attrs={"itemprop": "recipeIngredient"}))
+            if n > best:
+                best, root = n, el
+    if root is None:
+        return None
+
+    title = _microdata_value(root.find(attrs={"itemprop": "name"})) \
+        or _recipe_title({}, html)
+    if not title:
+        return None
+
+    ingredients = []
+    seen = set()
+    for el in root.find_all(attrs={"itemprop": "recipeIngredient"}):
+        v = _microdata_value(el)
+        if v and v not in seen:
+            seen.add(v)
+            ingredients.append(v)
+    if not ingredients:
+        return None
+
+    steps = []
+    for node in root.find_all(attrs={"itemprop": "recipeInstructions"}):
+        if node.name == "li":
+            txt = _microdata_value(node)
+            if txt:
+                steps.append(txt)
+            continue
+        lis = node.find_all("li")
+        if lis:
+            for li in lis:
+                txt = " ".join(li.get_text(" ", strip=True).split())
+                if txt:
+                    steps.append(txt)
+        else:
+            txt = _microdata_value(node)
+            if txt:
+                steps.append(txt)
+
+    category = _microdata_value(root.find(attrs={"itemprop": "recipeCategory"}))
+    image = _microdata_value(root.find(attrs={"itemprop": "image"}))
+    yield_v = _microdata_value(root.find(attrs={"itemprop": "recipeYield"}))
+    servings = None
+    m = re.search(r"\b\d+\b", yield_v) if yield_v else None
+    if m:
+        servings = int(m.group(0))
+
+    return {
+        "title": title,
+        "ingredients": ingredients,
+        "instructions": "\n".join(steps),
+        "image": image or og_image_from_html(html, url),
+        "og_image": og_image_from_html(html, url),
+        "yields": servings,
+        "prep": None,
+        "cook": None,
+        "category": category,
     }
 
 
@@ -1061,12 +1204,17 @@ def _scraper_to_dict(s, html=None, url=None):
 
 
 def scrape_recipe(url):
-    """Extract a recipe from a page. Returns a dict or None."""
+    """Extract a recipe from a page.
+
+    Returns a recipe dict, or None when the page loaded but contained no
+    recipe data. Raises RuntimeError when the page itself couldn't be fetched.
+    """
     html = final_url = None
+    fetch_error = None
     try:
         html, final_url = fetch_page(url)
-    except Exception:
-        html = None
+    except Exception as exc:
+        fetch_error = exc
     base = final_url or url
 
     if html and _scrape_html is not None:
@@ -1081,6 +1229,9 @@ def scrape_recipe(url):
         rec = _jsonld_from_html(html, base)
         if rec:
             return rec
+        rec = _microdata_recipe(html, base)
+        if rec:
+            return rec
 
     # Last resort: let recipe-scrapers fetch it itself.
     if _scrape_me is not None:
@@ -1090,6 +1241,8 @@ def scrape_recipe(url):
                 return rec
         except Exception:
             pass
+    if fetch_error is not None:
+        raise fetch_error
     return None
 
 
@@ -1666,8 +1819,12 @@ def import_analyze():
     try:
         rec = scrape_recipe(url)
     except Exception as exc:
+        reason = str(exc).strip()
+        if reason:
+            return jsonify({"ok": False,
+                            "error": f"Couldn't load that page: {reason}."}), 422
         return jsonify({"ok": False,
-                        "error": f"Couldn't load that page: {type(exc).__name__}."}), 422
+                        "error": "Couldn't load that page."}), 422
     if not rec:
         return jsonify({"ok": False,
                         "error": "No recipe data found on that page."}), 422
@@ -2163,7 +2320,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.29", "categories": fetch_categories(),
+    return {"app_version": "1.13.30", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
