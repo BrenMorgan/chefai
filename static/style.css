@@ -609,6 +609,11 @@ textarea { resize: vertical; min-height: 140px; }
 .hist-det-price.up { color: var(--accent); }
 .hist-det-price.down { color: var(--ok); }
 .hist-det-price.plain { color: var(--text-dim); }
+.hist-trend { font-size: .8rem; font-variant-numeric: tabular-nums; padding: 2px 0 6px !important; border-bottom: 1px dashed var(--border); margin-bottom: 4px; }
+.hist-trend-text { overflow-wrap: anywhere; }
+.hist-trend.up .hist-trend-text { color: var(--accent); }
+.hist-trend.down .hist-trend-text { color: var(--ok); }
+.hist-trend.flat .hist-trend-text { color: var(--text-dim); }
 @media (max-width: 640px) {
   .hist-prod-head { grid-template-columns: 84px 1fr auto 14px; gap: 8px; }
 }

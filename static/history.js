@@ -24,32 +24,9 @@
     return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   };
 
-  // Trim supermarket-name noise down to the core product description.
-  // e.g. "middle bacon rashers, cut in thin strips crossways" -> "bacon"
-  //      "1/4 cup) sour cream" -> "sour cream"
-  //      "chicken breast fillets" -> "chicken breast"
-  function shorten(name) {
-    let s = String(name || '').trim();
-    if (!s) return s;
-    // leading measurement debris, e.g. "1/4 cup)" / "1 1/2 tbsp"
-    s = s.replace(/^\s*(?:[\d.]+\s+)?[\d./]+\s*(?:cup|cups|tbsp|tsp|g|kg|ml|l|oz|lb)s?\.?\s*\)?/i, '');
-    s = s.replace(/^\s*\(/, '');
-    // trailing/prep phrases after a comma
-    s = s.replace(/,\s*(?:cut in thin strips crossways|(?:finely\s+)?(?:chopped|crushed|diced|minced|grated|sliced|shredded|halved|peeled|mashed))/gi, '');
-    // leading prep adjectives
-    s = s.replace(/^\s*(?:finely\s+)?(?:chopped|crushed|diced|minced|grated|sliced|shredded|fresh)\s+/i, '');
-    s = s.replace(/^fresh\s+/i, '');
-    // packaging / portion form words
-    s = s.replace(/\b(?:rasher|rashers|fillets|fillet|cloves?|slices?|strips?|pieces?|sticks?|halves|thick)\b/gi, ' ');
-    // common over-specific descriptors
-    s = s.replace(/\b(?:middle|streaky|rindless|shortcut)\s+bacon\b/gi, 'bacon');
-    s = s.replace(/\bbrown\s+onion\b/gi, 'onion');
-    s = s.replace(/\bsalt-reduced\s+/i, '');
-    s = s.replace(/\s{2,}/g, ' ').replace(/\s+([),.])\s*/g, '$1 ').trim();
-    s = s.replace(/^[,)\s]+|[,)\s]+$/g, '');
-    return s;
-  }
-
+  // `shorten` (supermarket-name noise → core product description) is defined
+  // in app.js (loaded first on every page), so it's shared with the shopping
+  // list. Here it's only used for grouping keys and the row label.
   const shortenKey = (name) => norm(shorten(name));
   let allSessions = [];
   let rangeMonths = null;
@@ -151,6 +128,20 @@
 
       const det = document.createElement('ul');
       det.className = 'hist-det';
+      if (bars.length > 1) {
+        const first = bars[0];
+        const last = bars[bars.length - 1];
+        const diff = last.price - first.price;
+        const tr = document.createElement('li');
+        tr.className = 'hist-trend ' + (diff < 0 ? 'down' : diff > 0 ? 'up' : 'flat');
+        const dt = document.createElement('span');
+        dt.className = 'hist-trend-text';
+        dt.textContent = diff < 0 ? '▼ down ' + money(Math.abs(diff)) + ' since first bought (' + localDate(first.date) + ')'
+          : diff > 0 ? '▲ up ' + money(Math.abs(diff)) + ' since first bought (' + localDate(first.date) + ')'
+          : 'No change since first bought (' + localDate(first.date) + ')';
+        tr.appendChild(dt);
+        det.appendChild(tr);
+      }
       bars.forEach((b) => {
         const li = document.createElement('li');
         const qtyTxt = `${b.qty != null ? ' ×' + b.qty : ''}${b.unit ? ' ' + b.unit : ''}`;

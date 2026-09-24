@@ -397,9 +397,9 @@ def _node_available():
 
 def _run_shorten_cases():
     root = Path(__file__).resolve().parent.parent
-    src = (root / "static" / "history.js").read_text()
+    src = (root / "static" / "app.js").read_text()
     start = src.index("function shorten(name) {")
-    end = src.index("const shortenKey")
+    end = src.index("let modalRoot = null;")
     fn = src[start:end]
     cases = [
         "middle bacon rashers, cut in thin strips crossways",

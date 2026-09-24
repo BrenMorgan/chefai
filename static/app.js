@@ -42,6 +42,32 @@ function post(url, data) {
   return fetch(url, opts).then((r) => r.json());
 }
 
+/* Trim supermarket-name noise down to the core product description, used for
+   list display on the shopping page and the /history chart (recipes keep the
+   full text). e.g. "middle bacon rashers, cut in thin strips crossways" -> "bacon"
+        "1/4 cup) sour cream" -> "sour cream"   "chopped fresh dill" -> "dill" */
+function shorten(name) {
+  let s = String(name || '').trim();
+  if (!s) return s;
+  // leading measurement debris, e.g. "1/4 cup)" / "1 1/2 tbsp"
+  s = s.replace(/^\s*(?:[\d.]+\s+)?[\d./]+\s*(?:cup|cups|tbsp|tsp|g|kg|ml|l|oz|lb)s?\.?\s*\)?/i, '');
+  s = s.replace(/^\s*\(/, '');
+  // trailing/prep phrases after a comma
+  s = s.replace(/,\s*(?:cut in thin strips crossways|(?:finely\s+)?(?:chopped|crushed|diced|minced|grated|sliced|shredded|halved|peeled|mashed))/gi, '');
+  // leading prep adjectives
+  s = s.replace(/^\s*(?:finely\s+)?(?:chopped|crushed|diced|minced|grated|sliced|shredded|fresh)\s+/i, '');
+  s = s.replace(/^fresh\s+/i, '');
+  // packaging / portion form words
+  s = s.replace(/\b(?:rasher|rashers|fillets|fillet|cloves?|slices?|strips?|pieces?|sticks?|halves|thick)\b/gi, ' ');
+  // common over-specific descriptors
+  s = s.replace(/\b(?:middle|streaky|rindless|shortcut)\s+bacon\b/gi, 'bacon');
+  s = s.replace(/\bbrown\s+onion\b/gi, 'onion');
+  s = s.replace(/\bsalt-reduced\s+/i, '');
+  s = s.replace(/\s{2,}/g, ' ').replace(/\s+([),.])\s*/g, '$1 ').trim();
+  s = s.replace(/^[,)\s]+|[,)\s]+$/g, '');
+  return s;
+}
+
 /* In-app modal prompt/confirm — replaces window.prompt()/confirm(), which
    show the browser's native dialog labelled with the server hostname. */
 let modalRoot = null;
@@ -483,7 +509,7 @@ if (document.getElementById('shop-list')) {
       if (!groups.has(key)) {
         groups.set(key, {
           name: it.name,
-          display: it.name.charAt(0).toUpperCase() + it.name.slice(1),
+          display: (shorten(it.name) || it.name).replace(/^./, (c) => c.toUpperCase()),
           group,
           parts: [], ids: [], seen: new Set(),
           someChecked: false, allChecked: true,
