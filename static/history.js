@@ -29,7 +29,7 @@
   // list. Here it's only used for grouping keys and the row label.
   const shortenKey = (name) => norm(shorten(name));
   let allSessions = [];
-  let rangeMonths = null;
+  let rangeMonths = 1; // default to the last month so a full history isn't overwhelming on load
 
   function sparkline(row) {
     const NS = 'http://www.w3.org/2000/svg';
