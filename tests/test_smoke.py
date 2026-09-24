@@ -2,6 +2,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -575,3 +576,41 @@ def test_import_analyze_reports_fetch_failure(client, monkeypatch):
     r = client.post("/api/import/analyze",
                     json={"url": "https://example.com/back"})
     assert "HTTP 503" in r.get_json()["error"]
+
+def test_manifest_declares_share_target(client):
+    login(client)
+    body = client.get("/manifest.webmanifest").get_data(as_text=True)
+    assert '"share_target"' in body
+    assert '"/share"' in body
+    assert '"url"' in body
+
+
+def test_share_target_redirects_to_import(client):
+    assert login(client).status_code == 302
+    # URL in the dedicated field
+    r = client.post("/share",
+                    data={"title": "Roast chicken", "text": "",
+                          "url": "https://food.example/recipe/123"})
+    assert r.status_code == 302
+    loc = unquote(r.headers["Location"])
+    assert loc.startswith("/recipe/new?url=")
+    assert "https://food.example/recipe/123" in loc
+    # Some platforms only fill in `text` with the URL hidden in it
+    r2 = client.post("/share",
+                     data={"title": "Roast chicken",
+                           "text": "Check out https://food.example/recipe/45 #recipe"})
+    assert r2.status_code == 302
+    assert "https://food.example/recipe/45" in unquote(r2.headers["Location"])
+    # GET share (pure query-string form) works too
+    r3 = client.get("/share", query_string={"url": "https://food.example/x"})
+    assert r3.status_code == 302
+    assert "https://food.example/x" in unquote(r3.headers["Location"])
+
+
+def test_share_target_without_url_lands_on_form(client):
+    assert login(client).status_code == 302
+    for data in ({"title": "note only", "text": "remember to buy eggs"},
+                 {"title": "double space  https:// ./bad", "text": "x"}):
+        r = client.post("/share", data=data)
+        assert r.status_code == 302
+        assert r.headers["Location"] == "/recipe/new"

@@ -137,5 +137,13 @@
       }
     });
     btn.addEventListener('click', runImport);
+
+    /* Web Share Target: opening /new?url=… (from the "Share" sheet) skips the
+       paste step and imports the shared link straight away. */
+    const sharedUrl = new URLSearchParams(location.search).get('url');
+    if (sharedUrl) {
+      urlInput.value = sharedUrl;
+      runImport();
+    }
   }
 })();

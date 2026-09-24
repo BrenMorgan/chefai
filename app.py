@@ -8,7 +8,7 @@ import sqlite3
 import time
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from flask import (Flask, g, jsonify, redirect, render_template, request,
                    send_from_directory, session, url_for)
@@ -500,11 +500,16 @@ def init_db():
     if "image" not in rcols:
         db.execute("ALTER TABLE recipes ADD COLUMN image TEXT DEFAULT ''")
 
-    for name, emoji in SEED_CATEGORIES:
-        db.execute(
-            "INSERT OR IGNORE INTO categories (name, emoji) VALUES (?, ?)",
-            (name, emoji),
-        )
+    # Seed the default categories ONLY on a fresh database. Earlier versions
+    # ran INSERT OR IGNORE here on every startup, so a category the user
+    # deleted from the manage panel (Vegetarian, Vegan, Meat-based…)
+    # silently came back after the next restart. Empty table = fresh DB.
+    if db.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
+        for name, emoji in SEED_CATEGORIES:
+            db.execute(
+                "INSERT OR IGNORE INTO categories (name, emoji) VALUES (?, ?)",
+                (name, emoji),
+            )
 
     # Re-run the recipe guesser on recipes sitting in the old default-fallback
     # categories so bakery/bread items (biscuits, scones, muffins…) stop
@@ -2307,6 +2312,37 @@ def manifest():
     )
 
 
+@app.route("/share", methods=["GET", "POST"])
+def share_target():
+    """Web Share Target for the installed PWA ("Share from a site → Chefai's
+    Shopping"). The OS hands us the shared title/text/url — the URL is what
+    matters, so find it (some platforms only fill in `text`) and jump to the
+    add-recipe page with it pre-loaded so the import row scrapes it.
+    """
+    params = request.form if request.method == "POST" else request.args
+    url = (params.get("url") or "").strip()
+
+    def _clean(u):
+        u = u.strip()
+        if not u:
+            return None
+        if "://" not in u:
+            u = "https://" + u
+        p = urlparse(u)
+        if p.scheme in ("http", "https") and p.netloc:
+            return p.geturl()
+        return None
+
+    if not url:
+        m = re.search(r"https?://[^\s<>]+", params.get("text") or "")
+        if m:
+            url = m.group(0).rstrip(".,;:!?)\"'")
+    url = _clean(url)
+    if not url:
+        return redirect(url_for("recipe_new"))
+    return redirect(url_for("recipe_new", url=url))
+
+
 @app.route("/sw.js")
 def service_worker():
     return app.response_class(
@@ -2328,7 +2364,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.37", "categories": fetch_categories(),
+    return {"app_version": "1.13.39", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

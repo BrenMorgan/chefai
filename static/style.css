@@ -364,7 +364,14 @@ textarea { resize: vertical; min-height: 140px; }
 }
 .ing-row .remove-btn:hover { color: var(--danger); }
 
-.form-actions { display: flex; gap: 10px; margin-top: 20px; }
+.form-actions {
+  position: sticky; bottom: 8px; z-index: 30;
+  display: flex; gap: 10px; margin-top: 20px;
+  padding: 10px 12px;
+  background: var(--card-2); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .35);
+}
+.form-actions .btn { flex: 1; justify-content: center; }
 .alert {
   padding: 10px 14px; border-radius: 12px; margin-bottom: 14px;
   background: rgba(226, 92, 92, .12); color: var(--danger);
@@ -623,6 +630,7 @@ textarea { resize: vertical; min-height: 140px; }
 .hist-det li { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; font-size: .85rem; }
 .hist-det-qty, .hist-det-date { color: var(--text-dim); }
 .hist-det-date { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hist-det-unit { color: var(--text-dim); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hist-det-price { font-variant-numeric: tabular-nums; font-weight: 600; }
 .hist-det-price.up { color: var(--accent); }
 .hist-det-price.down { color: var(--ok); }

@@ -42,7 +42,7 @@
     svg.classList.add('hist-spark');
     const pts = row.bars.map((b, i) => ({
       x: n > 1 ? PAD + (i * (W - PAD * 2)) / (n - 1) : W / 2,
-      y: H - PAD - (b.price / maxPrice) * (H - PAD * 2),
+      y: H - PAD - (b.value / maxPrice) * (H - PAD * 2),
       ...b,
     }));
     if (n > 1) {
@@ -58,7 +58,7 @@
       c.setAttribute('cy', p.y.toFixed(1));
       c.setAttribute('r', 3);
       c.classList.add(...p.cls.split(' '));
-      c.title = `${p.name} · ${localDate(p.date)} · ${money(p.price)}`;
+      c.title = `${p.name} · ${localDate(p.date)} · ${money(p.value)}${p.lbl}`;
       svg.appendChild(c);
     });
     return svg;
@@ -69,7 +69,10 @@
     const allTrips = sessions.slice().reverse(); // oldest -> newest
     allTrips.forEach((s) => {
       (s.items || []).forEach((it) => {
-        const key = shortenKey(it.name);
+        // Group by product AND container size ("3ltr" etc.) so trips are only
+        // compared like-for-like — a 1×3ltr at $5.70 never sits next to a
+        // 1×1ltr at $2 in the same row, and 2×3ltr at $8 becomes $4 per 3ltr.
+        const key = shortenKey(it.name) + '||' + norm(it.unit || '');
         if (!perProduct.has(key)) perProduct.set(key, []);
         perProduct.get(key).push({ ...it, created_at: s.created_at });
       });
@@ -83,12 +86,16 @@
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
       if (!ordered.length) return;
       let maxPrice = 0;
+      const values = ordered.map((p) =>
+        p.price / Math.max(p.qty || 1, 1));
       const bars = ordered.map((p, i) => {
-        const prev = i > 0 ? ordered[i - 1].price : null;
+        const value = values[i];
+        const prev = i > 0 ? values[i - 1] : null;
+        const lbl = p.unit ? '/' + p.unit : '/unit';
         let cls = 'hist-dot plain';
-        if (prev !== null) cls = p.price < prev ? 'hist-dot down' : 'hist-dot up';
-        maxPrice = Math.max(maxPrice, p.price);
-        return { name: p.name, price: p.price, date: p.created_at,
+        if (prev !== null) cls = value < prev ? 'hist-dot down' : 'hist-dot up';
+        maxPrice = Math.max(maxPrice, value);
+        return { name: p.name, price: p.price, value, lbl, date: p.created_at,
                  qty: p.qty, unit: p.unit, cls };
       });
       drew = true;
@@ -105,17 +112,19 @@
       head.appendChild(sparkline({ bars, maxPrice }));
       const right = document.createElement('span');
       right.className = 'hist-prod-right';
+      const last = bars[bars.length - 1];
       const price = document.createElement('span');
       price.className = 'hist-prod-price';
-      price.textContent = money(bars[bars.length - 1].price);
+      price.textContent = money(last.value) + (last.unit ? ' /' + last.unit : '');
+      price.title = 'Latest price per ' + (last.unit || 'item');
       right.appendChild(price);
-      const prevPrice = bars.length > 1 ? bars[bars.length - 2].price : null;
-      if (prevPrice !== null && prevPrice !== bars[bars.length - 1].price) {
+      const prevValue = bars.length > 1 ? bars[bars.length - 2].value : null;
+      if (prevValue !== null && prevValue !== last.value) {
         const delta = document.createElement('span');
         delta.className = 'hist-delta '
-          + (bars[bars.length - 1].price < prevPrice ? 'down' : 'up');
-        delta.textContent = (bars[bars.length - 1].price < prevPrice ? '▼ ' : '▲ ')
-          + money(Math.abs(bars[bars.length - 1].price - prevPrice));
+          + (last.value < prevValue ? 'down' : 'up');
+        delta.textContent = (last.value < prevValue ? '▼ ' : '▲ ')
+          + money(Math.abs(last.value - prevValue));
         right.appendChild(delta);
       }
       head.appendChild(right);
@@ -131,13 +140,14 @@
       if (bars.length > 1) {
         const first = bars[0];
         const last = bars[bars.length - 1];
-        const diff = last.price - first.price;
+        const diff = last.value - first.value;
+        const basis = ' per ' + (last.unit || 'item');
         const tr = document.createElement('li');
         tr.className = 'hist-trend ' + (diff < 0 ? 'down' : diff > 0 ? 'up' : 'flat');
         const dt = document.createElement('span');
         dt.className = 'hist-trend-text';
-        dt.textContent = diff < 0 ? '▼ down ' + money(Math.abs(diff)) + ' since first bought (' + localDate(first.date) + ')'
-          : diff > 0 ? '▲ up ' + money(Math.abs(diff)) + ' since first bought (' + localDate(first.date) + ')'
+        dt.textContent = diff < 0 ? '▼ down ' + money(Math.abs(diff)) + basis + ' since first bought (' + localDate(first.date) + ')'
+          : diff > 0 ? '▲ up ' + money(Math.abs(diff)) + basis + ' since first bought (' + localDate(first.date) + ')'
           : 'No change since first bought (' + localDate(first.date) + ')';
         tr.appendChild(dt);
         det.appendChild(tr);
@@ -159,6 +169,12 @@
         pc.className = 'hist-det-price '
           + (b.cls === 'hist-dot plain' ? 'plain' : b.cls.split(' ')[1]);
         pc.textContent = money(b.price);
+        if (b.value !== b.price) {
+          const pu = document.createElement('span');
+          pu.className = 'hist-det-unit';
+          pu.textContent = money(b.value) + (b.lbl || '/' + (b.unit || 'unit'));
+          li.appendChild(pu);
+        }
         li.appendChild(pc);
         det.appendChild(li);
       });
