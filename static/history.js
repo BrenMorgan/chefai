@@ -1,8 +1,10 @@
 /* ================= History: cleared-trip price chart =================
    Loaded on /history alongside app.js, so this must stay a pure IIFE with
    zero column-0 declarations (see test_js_global_name_collisions).
-   One bar per product purchase: light orange when the price went UP vs the
-   previous trip's price for that product, green when DOWN or the same.
+   One compact sparkline per product: the price trend across trips stays
+   readable however many trips accumulate (a bar-per-purchase layout with
+   captions overlapped after just a couple of trips). Dots are green when a
+   price was cheaper than the last trip, orange when dearer, grey for first.
 */
 (function () {
   'use strict';
@@ -22,6 +24,39 @@
     return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   };
 
+  function sparkline(row) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const W = 120, H = 40, PAD = 4;
+    const n = row.bars.length;
+    const maxPrice = row.maxPrice || 1;
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.classList.add('hist-spark');
+    const pts = row.bars.map((b, i) => ({
+      x: n > 1 ? PAD + (i * (W - PAD * 2)) / (n - 1) : W / 2,
+      y: H - PAD - (b.price / maxPrice) * (H - PAD * 2),
+      ...b,
+    }));
+    if (n > 1) {
+      const line = document.createElementNS(NS, 'polyline');
+      line.setAttribute('points',
+        pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+      line.classList.add('hist-spark-line');
+      svg.appendChild(line);
+    }
+    pts.forEach((p) => {
+      const c = document.createElementNS(NS, 'circle');
+      c.setAttribute('cx', p.x.toFixed(1));
+      c.setAttribute('cy', p.y.toFixed(1));
+      c.setAttribute('r', 3);
+      c.classList.add(...p.cls.split(' '));
+      c.title = `${p.name} · ${localDate(p.date)} · ${money(p.price)}`;
+      svg.appendChild(c);
+    });
+    return svg;
+  }
+
   function buildChart(sessions) {
     const perProduct = new Map();
     const allTrips = sessions.slice().reverse(); // oldest -> newest
@@ -33,59 +68,49 @@
       });
     });
 
-    let maxPrice = 0;
-    const rows = [];
-    perProduct.forEach((purchases, key) => {
-      const ordered = purchases.sort((a, b) => a.created_at.localeCompare(b.created_at));
-      ordered.forEach((p, i) => {
-        const prev = i > 0 ? ordered[i - 1].price : null;
-        let cls = 'hist-bar plain';
-        if (prev !== null) cls = p.price < prev ? 'hist-bar down' : 'hist-bar up';
-        maxPrice = Math.max(maxPrice, p.price);
-        rows.push({ key, name: purchases[0].name, price: p.price, date: p.created_at, cls });
-      });
-    });
-
-    if (!rows.length) return false;
-
-    // One row per product so each product's price trend sits together.
-    const byName = new Map();
-    rows.forEach((r) => {
-      if (!byName.has(r.key)) byName.set(r.key, []);
-      byName.get(r.key).push(r);
-    });
     chart.hidden = false;
     prodsEl.innerHTML = '';
-    byName.forEach((bars, key) => {
-      const name = bars[0].name;
+    let drew = false;
+    perProduct.forEach((purchases, key) => {
+      const ordered = purchases.slice()
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      let maxPrice = 0;
+      const bars = ordered.map((p, i) => {
+        const prev = i > 0 ? ordered[i - 1].price : null;
+        let cls = 'hist-dot plain';
+        if (prev !== null) cls = p.price < prev ? 'hist-dot down' : 'hist-dot up';
+        maxPrice = Math.max(maxPrice, p.price);
+        return { name: p.name, price: p.price, date: p.created_at, cls };
+      });
+      if (!bars.length) return;
+      drew = true;
       const block = document.createElement('div');
       block.className = 'hist-prod';
       const label = document.createElement('div');
       label.className = 'hist-prod-label';
-      label.textContent = name;
+      label.textContent = bars[0].name;
+      label.title = bars[0].name;
       block.appendChild(label);
-      const track = document.createElement('div');
-      track.className = 'hist-track';
-      bars.forEach((r) => {
-        const bar = document.createElement('div');
-        bar.className = r.cls;
-        const pct = maxPrice > 0 ? Math.max(4, Math.round((r.price / maxPrice) * 100)) : 4;
-        bar.style.height = pct + '%';
-        bar.title = `${name} · ${localDate(r.date)} · ${money(r.price)}`;
-        track.appendChild(bar);
-        const cap = document.createElement('span');
-        cap.className = 'hist-cap';
-        cap.textContent = money(r.price);
-        bar.appendChild(cap);
-        const dt = document.createElement('span');
-        dt.className = 'hist-date';
-        dt.textContent = localDate(r.date);
-        bar.appendChild(dt);
-      });
-      block.appendChild(track);
+      block.appendChild(sparkline({ bars, maxPrice }));
+      const last = bars[bars.length - 1];
+      const prevPrice = bars.length > 1 ? bars[bars.length - 2].price : null;
+      const right = document.createElement('div');
+      right.className = 'hist-prod-right';
+      const price = document.createElement('div');
+      price.className = 'hist-prod-price';
+      price.textContent = money(last.price);
+      right.appendChild(price);
+      if (prevPrice !== null && prevPrice !== last.price) {
+        const delta = document.createElement('div');
+        delta.className = 'hist-delta ' + (last.price < prevPrice ? 'down' : 'up');
+        delta.textContent = (last.price < prevPrice ? '▼ ' : '▲ ')
+          + money(Math.abs(last.price - prevPrice));
+        right.appendChild(delta);
+      }
+      block.appendChild(right);
       prodsEl.appendChild(block);
     });
-    return true;
+    return drew;
   }
 
   function buildSessions(sessions) {
