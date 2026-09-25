@@ -42,6 +42,108 @@ function post(url, data) {
   return fetch(url, opts).then((r) => r.json());
 }
 
+/* Per-device settings (localStorage): measurement system, theme colour, currency.
+   Defaults match the "as shipped" behaviour: metric, orange, NZD. */
+const SHOP_SETTINGS_KEY = 'shop_settings';
+const SHOP_SETTINGS_DEFAULT = { units: 'metric', theme: 'orange', currency: 'NZD' };
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SHOP_SETTINGS_KEY));
+    if (s && typeof s === 'object') return Object.assign({}, SHOP_SETTINGS_DEFAULT, s);
+  } catch (e) { /* ignore corrupt settings */ }
+  return Object.assign({}, SHOP_SETTINGS_DEFAULT);
+}
+const SHOP_THEMES = {
+  orange: ['#e9643a', '233, 100, 58', '#e9a263', '233, 162, 99', '#2a221a'],
+  blue: ['#3a8de9', '58, 141, 233', '#7fb5f2', '127, 181, 242', '#1a2431'],
+  green: ['#4caf6a', '76, 175, 106', '#85cf9c', '133, 207, 156', '#14231a'],
+  purple: ['#9b6ae9', '155, 106, 233', '#bd9df2', '189, 157, 242', '#231a2e'],
+  rose: ['#e95a8d', '233, 90, 141', '#f29ac0', '242, 154, 192', '#2e1a24'],
+};
+function applyShopTheme(theme) {
+  const t = SHOP_THEMES[theme] || SHOP_THEMES.orange;
+  const r = document.documentElement;
+  r.style.setProperty('--accent', t[0]);
+  r.style.setProperty('--accent-rgb', t[1]);
+  r.style.setProperty('--accent-tint', t[2]);
+  r.style.setProperty('--accent-tint-rgb', t[3]);
+  r.style.setProperty('--bg-tint', t[4]);
+}
+
+function shopRound(v) {
+  return Math.round(v * 100) / 100;
+}
+function fmtNumber(v) {
+  return String(shopRound(v));
+}
+function _bucketFlOz(f) {
+  if (f >= 32) return { q: shopRound(f / 32), u: 'qt' };
+  if (f >= 16) return { q: shopRound(f / 16), u: 'pt' };
+  return { q: shopRound(f), u: 'fl oz' };
+}
+const SHOP_UNIT_NAMES = {
+  g: 'gram', gram: 'gram', grams: 'gram',
+  kg: 'kilogram', kilogram: 'kilogram', kilograms: 'kilogram',
+  ml: 'millilitre', millilitre: 'millilitre', millilitres: 'millilitre', milliliter: 'millilitre',
+  l: 'litre', litre: 'litre', litres: 'litre', liter: 'litre',
+  oz: 'ounce', ounce: 'ounce', ounces: 'ounce',
+  lb: 'pound', pound: 'pound', pounds: 'pound', lbs: 'pound',
+  'fl oz': 'fl oz', floz: 'fl oz',
+  pt: 'pint', pint: 'pint', pints: 'pint',
+  qt: 'quart', quart: 'quart', quarts: 'quart',
+  cup: 'cup', cups: 'cup', c: 'cup',
+};
+function shopConvertQty(value, unit) {
+  const u = SHOP_UNIT_NAMES[String(unit || '').toLowerCase()] || String(unit || '').toLowerCase().replace(/s$/, '');
+  if (!u || value == null || !isFinite(value)) return { q: value, u: String(unit || '') };
+  const imp = loadSettings().units !== 'metric';
+  if (imp) {
+    switch (u) {
+      case 'gram':
+        if (value >= 453.59237) return { q: shopRound(value / 453.59237), u: 'lb' };
+        return { q: shopRound(value / 28.349523), u: 'oz' };
+      case 'kilogram':
+        return { q: shopRound(value * 2.2046226), u: 'lb' };
+      case 'millilitre':
+        return _bucketFlOz(value / 29.57353);
+      case 'litre':
+        return _bucketFlOz(value * 33.8140227);
+      default:
+        return { q: shopRound(value), u: String(unit || '') };
+    }
+  }
+  switch (u) {
+    case 'ounce': {
+      const g = value * 28.349523;
+      return g >= 1000 ? { q: shopRound(g / 1000), u: 'kg' } : { q: shopRound(g), u: 'g' };
+    }
+    case 'pound': {
+      const g = value * 453.59237;
+      return g >= 1000 ? { q: shopRound(g / 1000), u: 'kg' } : { q: shopRound(g), u: 'g' };
+    }
+    case 'fl oz': {
+      const ml = value * 29.57353;
+      return ml >= 1000 ? { q: shopRound(ml / 1000), u: 'l' } : { q: shopRound(ml), u: 'ml' };
+    }
+    case 'pint': {
+      const ml = value * 473.176;
+      return ml >= 1000 ? { q: shopRound(ml / 1000), u: 'l' } : { q: shopRound(ml), u: 'ml' };
+    }
+    case 'quart':
+      return { q: shopRound(value * 0.9463529), u: 'l' };
+    case 'cup': case 'cups': case 'c': {
+      const ml = value * 236.588;
+      return ml >= 1000 ? { q: shopRound(ml / 1000), u: 'l' } : { q: shopRound(ml), u: 'ml' };
+    }
+    default:
+      return { q: shopRound(value), u: String(unit || '') };
+  }
+}
+function shopQtyStr(q, u) {
+  const c = shopConvertQty(q, u);
+  return `${fmtNumber(c.q)}${c.u ? ' ' + c.u : ''}`;
+}
+
 /* Trim supermarket-name noise down to the core product description, used for
    list display on the shopping page and the /history chart (recipes keep the
    full text). e.g. "middle bacon rashers, cut in thin strips crossways" -> "bacon"
@@ -120,10 +222,21 @@ function modalConfirm(message, onDone) {
   ]);
 }
 
-const nzd = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' });
-
+const CUR_FORMATTERS = {
+  NZD: new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' }),
+};
 function money(v) {
-  return nzd.format(v);
+  const code = (loadSettings().currency || 'NZD').toUpperCase();
+  let f = CUR_FORMATTERS[code];
+  if (!f) {
+    try {
+      f = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: code });
+    } catch (e) {
+      f = CUR_FORMATTERS.NZD;
+    }
+    CUR_FORMATTERS[code] = f;
+  }
+  return f.format(v);
 }
 
 function sumPrice(parts) {
@@ -142,8 +255,9 @@ function sumPrice(parts) {
 */
 const SHOP_STORES_KEY = 'shop_stores';
 const DEFAULT_STORE_ORDER = ['Produce', 'Eggs & bread', 'Meat & Poultry', 'Dairy',
-                             'Seafood', 'Deli & Chilled', 'Frozen', 'Pantry',
-                             'Drinks', 'Household', 'Other'];
+                             'Seafood', 'Deli & Chilled', 'Frozen', 'Canned',
+                             'Dry goods', 'Pantry', 'Drinks', 'Household', 'Laundry',
+                             'Other'];
 
 function loadStores() {
   try {
@@ -154,6 +268,10 @@ function loadStores() {
       if (!data.stores.some((s) => s.id === data.active)) {
         data.active = data.stores[0].id;
       }
+      data.stores.forEach((s) => {
+        if (!Array.isArray(s.order)) s.order = [];
+        DEFAULT_STORE_ORDER.forEach((c) => { if (!s.order.includes(c)) s.order.push(c); });
+      });
       return data;
     }
   } catch (_) { /* fall through to defaults */ }
@@ -180,14 +298,19 @@ function activeStoreOrder(data) {
   return order.slice();
 }
 
-/* Add a recipe's ingredients to the shopping list */
-function addRecipeToShopping(id, title) {
+/* Add a recipe's ingredients to the shopping list. `ings` (optional) restricts
+   the add to the chosen ingredient names — the detail page lets you tap them. */
+function addRecipeToShopping(id, title, ings) {
   const btn = document.querySelector(`[data-recipe="${id}"]`);
   if (btn && btn.disabled) return;
   if (btn) btn.disabled = true;
-  post(`/recipe/${id}/ingredients`)
+  const body = ings && ings.length ? { ingredients: ings } : {};
+  post(`/recipe/${id}/ingredients`, body)
     .then((res) => {
-      toast(`Added ingredients from “${title || 'recipe'}”`);
+      const n = res && typeof res.added === 'number' ? res.added : null;
+      toast(n !== null
+        ? `Added ${n} ingredient${n === 1 ? '' : 's'} to the shopping list`
+        : `Added ingredients from “${title || 'recipe'}”`);
     })
     .catch(() => toast('Failed to add. Is the server online?'))
     .finally(() => { if (btn) btn.disabled = false; });
@@ -490,11 +613,11 @@ if (document.getElementById('shop-list')) {
 
   const CAT_EMOJI = {
     'Produce': '🧅', 'Eggs & bread': '🌾', 'Meat & Poultry': '🥩', 'Dairy': '🥛',
-    'Seafood': '🐟', 'Deli & Chilled': '🥓', 'Frozen': '❄️',
-    'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴', 'Other': '🧂',
+    'Seafood': '🐟', 'Deli & Chilled': '🥓', 'Frozen': '❄️', 'Canned': '🥫',
+    'Dry goods': '🍚', 'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴',
+    'Laundry': '🧺', 'Other': '🧂',
   };
 
-  const fmtQty = (q) => (Number.isInteger(q) ? `${q}` : `${Math.round(q * 100) / 100}`);
   const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
 
   /* Merge rows that refer to the same ingredient and add their amounts. */
@@ -530,7 +653,7 @@ if (document.getElementById('shop-list')) {
       }
       g.amounts = [...byUnit.entries()]
         .sort((a, b) => (a[0] || 'zz').localeCompare(b[0] || 'zz'))
-        .map(([u, q]) => `${fmtQty(q)}${u ? ' ' + u : ''}`);
+        .map(([u, q]) => shopQtyStr(q, u));
       g.total = g.amounts.join(' + ');
       if (g.ids.length > 1 && new Set(g.parts.map((p) => p.source_recipe_id)).size === 1) {
         g.repeated = true;
@@ -604,7 +727,7 @@ if (document.getElementById('shop-list')) {
     expand.title = 'Show breakdown';
     const detail = el('div', 'breakdown');
     g.parts.forEach((p) => {
-      const row = el('div', 'brow', `${fmtQty(p.qty)}${p.unit ? ' ' + p.unit : ''}  ${p.name}  ·  ${p.from_recipe || 'manual'}`);
+      const row = el('div', 'brow', `${shopQtyStr(p.qty, p.unit)}  ${p.name}  ·  ${p.from_recipe || 'manual'}`);
       if (p.checked) row.classList.add('brow-done');
       detail.appendChild(row);
     });
@@ -1187,16 +1310,31 @@ if (document.getElementById('shop-list')) {
 
   const priceSheet = document.getElementById('price-sheet');
   let priceTarget = null;
+  let priceQty = 1;
+
+  function updatePriceTot() {
+    const tot = document.getElementById('price-total');
+    const input = document.getElementById('price-input');
+    if (!tot) return;
+    const v = parseFloat((input.value || '').replace(/[$,\s]/g, ''));
+    if (!isFinite(v) || v < 0) { tot.textContent = ''; return; }
+    tot.textContent = `Total ≈ ${money(v * priceQty)}  (${priceQty} × ${money(v)})`;
+  }
 
   function openPriceSheet(g) {
     priceTarget = { ids: g.ids, name: g.display };
-    document.getElementById('price-title').textContent = 'Set price';
-    document.getElementById('price-sub').textContent = g.display;
+    priceQty = (g.parts || []).reduce((s, p) => s + (p.qty || 1), 0);
+    document.getElementById('price-title').textContent = 'Single cost';
+    document.getElementById('price-sub').textContent =
+      `${g.display}  ·  ×${priceQty}${g.total ? '  ·  ' + g.total : ''}`;
     const priceInput = document.getElementById('price-input');
-    const cur = sumPrice(g.parts);
-    priceInput.value = cur !== null ? cur : '';
+    const total = sumPrice(g.parts);
+    const per = total !== null && priceQty > 0 ? total / priceQty : null;
+    priceInput.value = per != null && per > 0 ? (Math.round(per * 100) / 100).toString() : '';
+    priceInput.placeholder = 'Cost of one item, e.g. 4.00';
     priceSheet.hidden = false;
     priceInput.focus();
+    updatePriceTot();
   }
 
   function closePriceSheet() {
@@ -1235,17 +1373,63 @@ if (document.getElementById('shop-list')) {
     document.getElementById('price-cancel').addEventListener('click', closePriceSheet);
     document.getElementById('price-x').addEventListener('click', closePriceSheet);
     priceSheet.addEventListener('click', (e) => { if (e.target === priceSheet) closePriceSheet(); });
+    priceInput.addEventListener('input', updatePriceTot);
     priceInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') priceSave.click(); });
   }
 
   load();
 }
 
-/* ================= Recipe detail: add all ================= */
+/* ================= Recipe detail: add selected ingredients ================= */
 const addRecipeBtn = document.getElementById('add-recipe');
 if (addRecipeBtn) {
-  addRecipeBtn.addEventListener('click', () =>
-    addRecipeToShopping(addRecipeBtn.dataset.recipe, addRecipeBtn.dataset.title));
+  const ingItems = Array.from(document.querySelectorAll('.ing[data-ing]'));
+  const addLabel = document.getElementById('add-recipe-label');
+
+  function updateAddLabel() {
+    if (!addLabel) return;
+    const n = ingItems.filter((li) => li.classList.contains('sel')).length;
+    addLabel.textContent = n === 0
+      ? 'Nothing selected — tap ingredients'
+      : n === ingItems.length
+        ? 'Add all to shopping list'
+        : `Add ${n} of ${ingItems.length} to shopping list`;
+  }
+
+  function toggleIng(li) {
+    li.classList.toggle('sel');
+    updateAddLabel();
+  }
+
+  ingItems.forEach((li) => li.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleIng(li);
+  }));
+  updateAddLabel();
+
+  addRecipeBtn.addEventListener('click', () => {
+    const sel = ingItems
+      .filter((li) => li.classList.contains('sel'))
+      .map((li) => li.dataset.ing);
+    if (!sel.length) {
+      toast('Tap ingredients to include at least one.');
+      return;
+    }
+    addRecipeToShopping(addRecipeBtn.dataset.recipe, addRecipeBtn.dataset.title, sel);
+  });
+}
+
+/* Recipe detail: show ingredient amounts in the chosen measurement system. */
+if (loadSettings().units !== 'metric') {
+  document.querySelectorAll('.ingredients .amt').forEach((s) => {
+    const m = (s.textContent || '').trim().match(/^(-?[\d.,]+)\s*(fl oz|l\b|lb|kg|ml|g|oz|pt|qt)?\s*$/i);
+    if (!m || !m[2]) return;
+    const q = parseFloat(String(m[1]).replace(',', '.'));
+    if (!isFinite(q)) return;
+    const c = shopConvertQty(q, m[2].toLowerCase());
+    if (!c.u || (c.u === m[2].toLowerCase() && c.q === q)) return;
+    s.textContent = `${fmtNumber(c.q)} ${c.u}`;
+  });
 }
 
 /* ================= Back link (mobile) ================= */

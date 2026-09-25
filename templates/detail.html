@@ -28,17 +28,21 @@
     <div class="sec-head">
       <h2>Ingredients</h2>
       <button class="btn btn-primary btn-sm" id="add-recipe"
-              data-recipe="{{ recipe.id }}" data-title="{{ recipe.title }}">+ Add all to shopping list</button>
+              data-recipe="{{ recipe.id }}" data-title="{{ recipe.title }}">
+        <span id="add-recipe-label">Add all to shopping list</span>
+      </button>
     </div>
     <ul class="ingredients">
       {% for ing in recipe['ingredients'] %}
-      <li class="{{ 'opt' if ing.is_optional }}">
+      <li class="ing {{ 'opt' if ing.is_optional }}" data-ing="{{ ing.name }}" title="Tap to include/exclude">
+        <span class="ing-check" aria-hidden="true">✓</span>
         <span class="amt">{{ '%.0f' % ing.qty if ing.qty == ing.qty|int else ing.qty }} {{ ing.unit }}</span>
         <span class="nm">{{ ing.name }}</span>
         {% if ing.is_optional %}<small class="opt-tag">optional</small>{% endif %}
       </li>
       {% endfor %}
     </ul>
+    <p class="ing-hint">Tap an ingredient to include it or leave it out.</p>
   </section>
 
   <section>

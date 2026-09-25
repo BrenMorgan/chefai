@@ -246,6 +246,15 @@ SEED_RECIPES = [
 ]
 
 # Ordered shopping-list food groups (aisle order), used to auto-categorise items.
+SHOP_THEME_PRESETS = [
+    ("orange", "#e9643a"),
+    ("blue", "#3a8de9"),
+    ("green", "#4caf6a"),
+    ("purple", "#9b6ae9"),
+    ("rose", "#e95a8d"),
+]
+SHOP_CURRENCIES = ["NZD", "AUD", "USD", "GBP", "EUR", "CAD"]
+
 SHOP_CATEGORIES = [
     ("🧅 Produce",),
     ("🌾 Eggs & bread",),
@@ -254,24 +263,44 @@ SHOP_CATEGORIES = [
     ("🐟 Seafood",),
     ("🥓 Deli & Chilled",),
     ("❄️ Frozen",),
+    ("🥫 Canned",),
+    ("🍚 Dry goods",),
     ("🛒 Pantry",),
     ("🥤 Drinks",),
     ("🧴 Household",),
+    ("🧺 Laundry",),
     ("🧂 Other",),
 ]
 
 _PANTRY_KW = [
-    "chickpea", "lentil", "kidney bean", "pinto bean", "black bean",
-    "baked bean", "mixed bean", "cannellini", "butter bean", "chick peas",
-    "canned", "tinned", "jar", "tin", "flour", "sugar", "salt", "pepper",
-    "spice", "oil", "vinegar", "soy", "sauce", "stock", "broth", "pasta",
-    "spaghetti", "noodle", "rice", "quinoa", "couscous", "oats", "cereal",
-    "breadcrumb", "cornflour", "starch", "yeast", "baking", "chocolate",
-    "cocoa", "vanilla", "honey", "syrup", "jam", "preserve", "mustard",
-    "ketchup", "mayonnaise", "turmeric", "cumin", "paprika", "curry",
-    "cinnamon", "nutmeg", "coconut milk", "paste", "taco", "seasoning",
-    "lemon juice", "stock cube", "soda water", "tonic", "olive", "powder",
-    "dressing", "peanut",
+    "salt", "pepper", "spice", "oil", "vinegar", "soy", "sauce", "stock",
+    "broth", "stock cube", "mustard", "ketchup", "mayonnaise", "turmeric",
+    "cumin", "paprika", "curry", "cinnamon", "nutmeg", "coconut milk",
+    "paste", "taco", "seasoning", "lemon juice", "soda water", "tonic",
+    "olive", "powder", "dressing", "peanut",
+]
+
+_CANNED_KW = [
+    "canned", "tinned", "tin", "tins", "can of", "cans", "spam",
+    "baked bean", "baked beans", "potted",
+]
+
+_DRY_GOODS_KW = [
+    "flour", "self raising flour", "bread flour", "cornflour", "corn starch",
+    "starch", "sugar", "brown sugar", "caster sugar", "icing sugar",
+    "rice", "pasta", "spaghetti", "noodle", "vermicelli", "quinoa",
+    "couscous", "bulgur", "barley", "oats", "porridge", "oatmeal",
+    "cereal", "muesli", "granola", "chickpea", "chick peas", "lentil",
+    "kidney bean", "pinto bean", "black bean", "mixed bean", "cannellini",
+    "butter bean", "borlotti", "adzuki", "split pea", "breadcrumb",
+    "yeast", "baking", "honey", "syrup", "jam", "preserve", "chocolate",
+    "cocoa", "vanilla", "desiccated", "popped",
+]
+
+_LAUNDRY_KW = [
+    "laundry", "detergent", "fabric softener", "softener", "washing powder",
+    "wash powder", "stain remover", "prewash", "pre-wash", "persil", "surf",
+    "omo", "dynamo", "tide",
 ]
 
 _PRODUCE_KW = [
@@ -327,12 +356,12 @@ _DRINKS_KW = [
 ]
 
 _HOUSEHOLD_KW = [
-    "toilet paper", "paper towel", "kitchen towel", "laundry", "detergent",
-    "soap", "shampoo", "conditioner", "toothpaste", "toothbrush",
-    "deodorant", "dish wash", "dish soap", "dishwasher", "cleaning",
-    "bleach", "bin bag", "garbage bag", "rubbish bag", "battery",
-    "batteries", "foil", "cling film", "cling wrap", "glad wrap",
-    "plastic wrap", "tissue", "tissues", "aluminium",
+    "toilet paper", "paper towel", "kitchen towel", "soap", "shampoo",
+    "conditioner", "toothpaste", "toothbrush", "deodorant", "dish wash",
+    "dish soap", "dishwasher", "cleaning", "bleach", "bin bag",
+    "garbage bag", "rubbish bag", "battery", "batteries", "foil",
+    "cling film", "cling wrap", "glad wrap", "plastic wrap", "tissue",
+    "tissues", "aluminium",
 ]
 
 _CONDIMENT_KW = ["fish sauce", "oyster sauce", "worcestershire sauce",
@@ -373,6 +402,10 @@ def infer_category(name):
 
     if _has(_FROZEN_KW):
         return "Frozen"
+    if _has(_CANNED_KW):
+        return "Canned"
+    if _has(_LAUNDRY_KW):
+        return "Laundry"
     if _has(_HOUSEHOLD_KW):
         return "Household"
     if _has(_CONDIMENT_KW):
@@ -391,6 +424,8 @@ def infer_category(name):
         return "Drinks"
     if _has(_PANTRY_KW):
         return "Pantry"
+    if _has(_DRY_GOODS_KW):
+        return "Dry goods"
     if _has(_PRODUCE_KW):
         return "Produce"
     return "Other"
@@ -476,6 +511,14 @@ def init_db():
             created_at TEXT DEFAULT (datetime('now')),
             total REAL DEFAULT 0,
             items TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS meals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            recipe_id INTEGER,
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
         );
 
         CREATE INDEX IF NOT EXISTS idx_history_created ON shopping_history(created_at);
@@ -1502,14 +1545,15 @@ def upsert_recipe(recipe_id=None):
                prep_time=?, cook_time=?, instructions=? WHERE id=?""",
             fields + (recipe_id,),
         )
+    ing_rows = list(parse_ingredient_rows())
+    if recipe_id is None or any(name for name, _q, _u, _o in ing_rows):
         db.execute("DELETE FROM ingredients WHERE recipe_id = ?", (recipe_id,))
-
-    for name, q, u, opt in parse_ingredient_rows():
-        db.execute(
-            """INSERT INTO ingredients (recipe_id, name, qty, unit, is_optional)
-               VALUES (?, ?, ?, ?, ?)""",
-            (recipe_id, name, q, u, opt),
-        )
+        for name, q, u, opt in ing_rows:
+            db.execute(
+                """INSERT INTO ingredients (recipe_id, name, qty, unit, is_optional)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (recipe_id, name, q, u, opt),
+            )
 
     old_img = db.execute(
         "SELECT image FROM recipes WHERE id = ?", (recipe_id,)
@@ -1784,24 +1828,50 @@ def recipe_delete(recipe_id):
 
 @app.route("/recipe/<int:recipe_id>/ingredients", methods=["POST"])
 def add_recipe_to_shopping(recipe_id):
-    """Add all ingredients of a recipe to the shopping list.
+    """Add a recipe's ingredients to the shopping list.
 
     Each addition is stored as its own row so the list can show which recipe
     contributed what. Duplicate ingredients are merged and quantities summed
-    when the list is displayed.
+    when the list is displayed. An optional `ingredients` array in the body
+    restricts the add to the selected names (the recipe detail page lets you
+    tap individual ingredients first); omitted, it adds everything. Anything
+    actually added also appears in the meal planner (linked to the recipe).
     """
     recipe = get_recipe(recipe_id)
     if recipe is None:
         return jsonify({"ok": False, "error": "Recipe not found"}), 404
+    data = request.get_json(silent=True) or request.form
+    wanted = data.get("ingredients")
+    if isinstance(wanted, str):
+        wanted = [wanted]
+    wanted = wanted if isinstance(wanted, list) else None
+    total = len(recipe["ingredients"])
+    added = 0
     db = get_db()
     for ing in recipe["ingredients"]:
+        if wanted is not None and ing["name"] not in wanted:
+            continue
         db.execute(
             """INSERT INTO shopping_items (name, qty, unit, checked, category, source_recipe_id)
                VALUES (?, ?, ?, 0, ?, ?)""",
             (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]), recipe_id),
         )
+        added += 1
     db.commit()
-    return jsonify({"ok": True, "added": len(recipe["ingredients"]), "recipes": 1})
+    meal_added = False
+    if added:
+        meal = db.execute(
+            "SELECT id FROM meals WHERE recipe_id = ?", (recipe_id,)
+        ).fetchone()
+        if meal is None:
+            db.execute(
+                "INSERT INTO meals (name, recipe_id) VALUES (?, ?)",
+                (recipe["title"], recipe_id),
+            )
+            db.commit()
+            meal_added = True
+    return jsonify({"ok": True, "added": added, "total": total, "recipes": 1,
+                    "meal_added": meal_added})
 
 
 def _ids_from_request(data):
@@ -2073,12 +2143,10 @@ def shopping_price():
         )
         db.commit()
         return jsonify({"ok": True, "updated": len(ids)})
-    ph = ",".join("?" * len(ids))
-    rows = db.execute(
-        f"SELECT id, qty FROM shopping_items WHERE id IN ({ph})", ids
-    ).fetchall()
-    total_qty = sum((r["qty"] or 1) for r in rows)
-    per = round(amount / total_qty, 6) if total_qty > 0 else amount
+    # `price` is the SINGLE cost of one item (same semantics as /api/shopping/add):
+    # it is stored per item, and the row total shown on the list is price × qty,
+    # so pricing a 2-packet row doubles the total automatically.
+    per = round(float(amount), 6)
     # Setting a price means the item's been picked up at the shelf — tick it off
     # as well so the shopper doesn't have to check it again.
     db.executemany(
@@ -2153,6 +2221,66 @@ def shopping():
 @app.route("/history")
 def history():
     return render_template("history.html")
+
+
+@app.route("/settings")
+def settings():
+    return render_template(
+        "settings.html",
+        themes=SHOP_THEME_PRESETS,
+        currencies=SHOP_CURRENCIES,
+    )
+
+
+@app.route("/planner")
+def planner():
+    rows = get_db().execute(
+        "SELECT m.id, m.name, m.recipe_id, r.title AS recipe_title"
+        " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
+        " ORDER BY m.id DESC"
+    ).fetchall()
+    return render_template("planner.html", meals=[dict(r) for r in rows])
+
+
+@app.route("/api/meals", methods=["GET", "POST"])
+def api_meals():
+    db = get_db()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or request.form
+        name = (data.get("name") or "").strip()
+        if not name:
+            return jsonify({"ok": False, "error": "Meal name is required."}), 400
+        cur = db.execute(
+            "INSERT INTO meals (name, recipe_id) VALUES (?, NULL)", (name,)
+        )
+        db.commit()
+        return jsonify({"ok": True, "meal": api_meal(cur.lastrowid)})
+    rows = db.execute(
+        "SELECT m.id, m.name, m.recipe_id, r.title AS recipe_title"
+        " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
+        " ORDER BY m.id DESC"
+    ).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+def api_meal(meal_id):
+    row = get_db().execute(
+        "SELECT m.id, m.name, m.recipe_id, r.title AS recipe_title"
+        " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
+        " WHERE m.id = ?",
+        (meal_id,),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+@app.route("/api/meals/<int:meal_id>", methods=["DELETE"])
+def api_meal_delete(meal_id):
+    db = get_db()
+    cur = db.execute("DELETE FROM meals WHERE id = ?", (meal_id,))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({"ok": False, "error": "Meal not found"}), 404
+    return jsonify({"ok": True})
 
 
 def _to_price(v):
@@ -2364,7 +2492,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.39", "categories": fetch_categories(),
+    return {"app_version": "1.13.52", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

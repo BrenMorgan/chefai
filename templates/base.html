@@ -12,6 +12,28 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
   <link rel="icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ app_version }}">
+  <script>
+    (function () {
+      var t;
+      try {
+        var s = JSON.parse(localStorage.getItem('shop_settings') || 'null') || {};
+        t = {
+          orange: ['#e9643a', '233, 100, 58', '#e9a263', '233, 162, 99', '#2a221a'],
+          blue: ['#3a8de9', '58, 141, 233', '#7fb5f2', '127, 181, 242', '#1a2431'],
+          green: ['#4caf6a', '76, 175, 106', '#85cf9c', '133, 207, 156', '#14231a'],
+          purple: ['#9b6ae9', '155, 106, 233', '#bd9df2', '189, 157, 242', '#231a2e'],
+          rose: ['#e95a8d', '233, 90, 141', '#f29ac0', '242, 154, 192', '#2e1a24']
+        }[s.theme];
+      } catch (e) {}
+      if (!t) return;
+      var r = document.documentElement;
+      r.style.setProperty('--accent', t[0]);
+      r.style.setProperty('--accent-rgb', t[1]);
+      r.style.setProperty('--accent-tint', t[2]);
+      r.style.setProperty('--accent-tint-rgb', t[3]);
+      r.style.setProperty('--bg-tint', t[4]);
+    })();
+  </script>
 </head>
 <body>
   <div class="print-head" aria-hidden="true">
@@ -32,7 +54,9 @@
       <a href="{{ url_for('shopping') }}" class="{{ 'active' if request.endpoint == 'shopping' }}" data-link>Shopping</a>
       <a href="{{ url_for('scan') }}" class="{{ 'active' if request.endpoint == 'scan' }}" data-link>Scan</a>
       <a href="{{ url_for('history') }}" class="{{ 'active' if request.endpoint == 'history' }}" data-link>History</a>
+      <a href="{{ url_for('planner') }}" class="{{ 'active' if request.endpoint == 'planner' }}" data-link>Meal Plan</a>
       <a href="{{ url_for('options') }}" class="{{ 'active' if request.endpoint == 'options' }}" data-link>Options</a>
+      <a href="{{ url_for('settings') }}" class="{{ 'active' if request.endpoint == 'settings' }}" data-link>Settings</a>
       {% if auth_enabled %}<a href="{{ url_for('logout') }}">Log out</a>{% endif %}
     </div>
   </header>

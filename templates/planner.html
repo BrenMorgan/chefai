@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Meal Plan{% endblock %}
+{% block content %}
+<nav class="crumbs">
+  <a href="{{ url_for('index') }}" data-link>← Recipes</a>
+</nav>
+
+<div class="card">
+  <h2 class="planner-title">📅 Meal Plan</h2>
+  <div class="planner-add">
+    <input id="meal-name" autocomplete="off"
+           placeholder="Type a meal you have in mind…">
+    <button class="btn btn-primary" id="meal-add-btn" type="button">＋ Add meal</button>
+  </div>
+  <p class="ing-hint">Meals you add here are your own — tap 🗑 to remove one from the plan.</p>
+
+  <ul class="meal-list" id="meal-list">
+    {% for m in meals %}
+    <li class="meal-row" data-meal-id="{{ m.id }}">
+      {% if m.recipe_id %}
+      <a class="meal-name" href="{{ url_for('recipe_detail', recipe_id=m.recipe_id) }}" data-link>{{ m.name }}</a>
+      <small class="meal-tag" title="Linked to a recipe">📖</small>
+      {% else %}
+      <span class="meal-name custom">{{ m.name }}</span>
+      {% endif %}
+      <button class="btn btn-ghost btn-sm meal-del" type="button" title="Remove">🗑</button>
+    </li>
+    {% else %}
+    <li class="meal-empty" id="meal-empty">No meals planned yet — add your own meals above.</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='planner.js') }}?v={{ app_version }}"></script>
+{% endblock %}

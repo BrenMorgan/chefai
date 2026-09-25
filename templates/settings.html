@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<nav class="crumbs">
+  <a href="{{ url_for('index') }}" data-link>← Recipes</a>
+</nav>
+
+<div class="card">
+  <h2 class="planner-title">⚙ Settings</h2>
+  <p class="ing-hint">These apply to this device only.</p>
+
+  <div class="settings-sec" data-setting="units">
+    <h3>Measurement units</h3>
+    <div class="seg">
+      <button type="button" class="seg-btn" data-value="metric">Metric</button>
+      <button type="button" class="seg-btn" data-value="imperial">Lbs / imperial</button>
+    </div>
+    <p class="ing-hint">How quantities appear on recipes and the shopping list. Recipes are stored in metric — imperial just converts them on screen.</p>
+  </div>
+
+  <div class="settings-sec" data-setting="theme">
+    <h3>Theme colour</h3>
+    <div class="color-swatches">
+      {% for name, hex in themes %}
+      <button type="button" class="swatch" data-value="{{ name }}" title="{{ name }}" style="background: {{ hex }}">
+        <span class="tick">✓</span>
+      </button>
+      {% endfor %}
+    </div>
+    <p class="ing-hint">Pick an accent colour for the whole app — badges, prices, highlights.</p>
+  </div>
+
+  <div class="settings-sec" data-setting="currency">
+    <h3>Currency</h3>
+    <div class="seg">
+      {% for code in currencies %}
+      <button type="button" class="seg-btn" data-value="{{ code }}">{{ code }}</button>
+      {% endfor %}
+    </div>
+    <p class="ing-hint">Used for trolley totals, prices and your shopping history.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='settings.js') }}?v={{ app_version }}"></script>
+{% endblock %}

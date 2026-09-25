@@ -97,7 +97,7 @@
 
 {% block scripts %}
 <script>
-  const existingIngredients = ({{ (recipe.ingredients if recipe else []) | tojson }});
+  window.existingIngredients = ({{ (recipe.ingredients if recipe else []) | tojson }});
 </script>
 <script src="{{ url_for('static', filename='form.js') }}"></script>
 {% endblock %}

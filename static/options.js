@@ -12,12 +12,14 @@
 
   const CAT_EMOJI = {
     'Produce': '🧅', 'Eggs & bread': '🌾', 'Meat & Poultry': '🥩', 'Dairy': '🥛',
-    'Seafood': '🐟', 'Deli & Chilled': '🥓', 'Frozen': '❄️',
-    'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴', 'Other': '🧂',
+    'Seafood': '🐟', 'Deli & Chilled': '🥓', 'Frozen': '❄️', 'Canned': '🥫',
+    'Dry goods': '🍚', 'Pantry': '🛒', 'Drinks': '🥤', 'Household': '🧴',
+    'Laundry': '🧺', 'Other': '🧂',
   };
   const DEFAULT_ORDER = ['Produce', 'Eggs & bread', 'Meat & Poultry', 'Dairy',
-                         'Seafood', 'Deli & Chilled', 'Frozen', 'Pantry',
-                         'Drinks', 'Household', 'Other'];
+                         'Seafood', 'Deli & Chilled', 'Frozen', 'Canned',
+                         'Dry goods', 'Pantry', 'Drinks', 'Household', 'Laundry',
+                         'Other'];
 
   const KEY = 'shop_stores';
 
@@ -27,6 +29,10 @@
       const d = raw ? JSON.parse(raw) : null;
       if (d && Array.isArray(d.stores) && d.stores.length && typeof d.active === 'string') {
         if (!d.stores.some((s) => s.id === d.active)) d.active = d.stores[0].id;
+        d.stores.forEach((s) => {
+          if (!Array.isArray(s.order)) s.order = [];
+          DEFAULT_ORDER.forEach((c) => { if (!s.order.includes(c)) s.order.push(c); });
+        });
         return d;
       }
     } catch (_) {}

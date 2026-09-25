@@ -71,12 +71,13 @@ def test_shopping_price_set(client):
     items = client.get("/api/shopping").get_json()
     hid = [i for i in items if i["name"] == "honey"][0]["id"]
 
-    # Manual price is the row TOTAL; it is distributed across the item's qty.
+    # Price is the SINGLE cost of one item; stored as-is and the row total
+    # (qty × price) doubles/triples automatically.
     r = client.post("/api/shopping/price", json={"ids": [hid], "price": 6.25})
     assert r.get_json() == {"ok": True, "updated": 1}
     row = [i for i in client.get("/api/shopping").get_json() if i["id"] == hid][0]
-    assert row["price"] == pytest.approx(3.125)
-    assert row["qty"] * row["price"] == pytest.approx(6.25)
+    assert row["price"] == pytest.approx(6.25)
+    assert row["qty"] * row["price"] == pytest.approx(12.5)
 
     r = client.post("/api/shopping/price", json={"ids": [hid], "price": None})
     assert r.get_json()["ok"] is True
@@ -117,8 +118,8 @@ def test_shopping_price_group_distribution(client):
     r = client.post("/api/shopping/price", json={"ids": fids, "price": 12})
     assert r.get_json()["updated"] == 2
     parts = [i for i in client.get("/api/shopping").get_json() if i["id"] in fids]
-    assert parts[0]["price"] == pytest.approx(4)
-    assert sum(i["price"] * (i["qty"] or 1) for i in parts) == pytest.approx(12)
+    assert parts[0]["price"] == pytest.approx(12)
+    assert sum(i["price"] * (i["qty"] or 1) for i in parts) == pytest.approx(36)
 
 
 def _wipe_history():
@@ -202,6 +203,22 @@ def test_parse_and_metric():
     assert appmod.infer_category("free-range eggs") == "Eggs & bread"
     assert appmod.infer_category("whole milk") == "Dairy"
     assert appmod.infer_category("eggs") == "Eggs & bread"
+    assert appmod.infer_category("canned tomatoes") == "Canned"
+    assert appmod.infer_category("tinned tuna") == "Canned"
+    assert appmod.infer_category("1 can of chickpeas") == "Canned"
+    assert appmod.infer_category("baked beans") == "Canned"
+    assert appmod.infer_category("plain flour") == "Dry goods"
+    assert appmod.infer_category("basmati rice") == "Dry goods"
+    assert appmod.infer_category("pasta sauce") == "Pantry"
+    assert appmod.infer_category("rice vinegar") == "Pantry"
+    assert appmod.infer_category("coconut milk") == "Dairy"
+    assert appmod.infer_category("soy sauce") == "Pantry"
+    assert appmod.infer_category("laundry detergent") == "Laundry"
+    assert appmod.infer_category("fabric softener") == "Laundry"
+    assert appmod.infer_category("Tide pods") == "Laundry"
+    assert appmod.infer_category("toilet paper") == "Household"
+    assert appmod.infer_category("tomato") == "Produce"
+    assert appmod.infer_category("frozen peas") == "Frozen"
 
 
 def test_recipe_category_bakes_over_vegetarian():
@@ -388,6 +405,18 @@ def test_js_global_name_collisions():
         if (m := re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line))
     }
     assert not hist_names, f"history.js must declare no globals (IIFE only): {sorted(hist_names)}"
+    plan_names = {
+        m.group(1)
+        for line in (root / "static" / "planner.js").read_text().splitlines()
+        if (m := re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line))
+    }
+    assert not plan_names, f"planner.js must declare no globals (IIFE only): {sorted(plan_names)}"
+    set_names = {
+        m.group(1)
+        for line in (root / "static" / "settings.js").read_text().splitlines()
+        if (m := re.match(r"(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)\b", line))
+    }
+    assert not set_names, f"settings.js must declare no globals (IIFE only): {sorted(set_names)}"
 
 
 def test_options_page(client):
@@ -397,6 +426,15 @@ def test_options_page(client):
     body = r.get_data(as_text=True)
     assert "store-list" in body
     assert "options.js" in body
+
+
+def test_settings_page(client):
+    login(client)
+    r = client.get("/settings")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "swatch" in body and "data-setting" in body
+    assert "settings.js" in body
 
 
 NODE_BIN = os.environ.get("NODE", "node")
@@ -614,3 +652,185 @@ def test_share_target_without_url_lands_on_form(client):
         r = client.post("/share", data=data)
         assert r.status_code == 302
         assert r.headers["Location"] == "/recipe/new"
+
+
+def test_add_selected_ingredients_only(client):
+    login(client)
+    rec = client.get("/api/recipes").get_json()[0]
+    recipe = appmod.get_recipe(rec["id"])
+    names = [i["name"] for i in recipe["ingredients"]]
+    assert len(names) >= 3
+
+    r = client.post(f"/recipe/{rec['id']}/ingredients")
+    assert r.get_json()["added"] == len(names)
+
+    import sqlite3
+    cn = sqlite3.connect(appmod.DB_PATH)
+    cn.execute("DELETE FROM shopping_items")
+    cn.commit()
+    cn.close()
+
+    # Now only the chosen subset goes through.
+    pick = names[:2]
+    r = client.post(f"/recipe/{rec['id']}/ingredients",
+                    json={"ingredients": pick})
+    body = r.get_json()
+    assert body["ok"] is True
+    assert body["added"] == 2
+    assert body["total"] == len(names)
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rec["id"]]
+    added_names = {i["name"] for i in rows}
+    assert set(pick) <= added_names
+    assert not (set(names[2:]) & added_names)
+
+
+def _make_recipe(client, title, ing_names):
+    login(client)
+    data = {
+        "title": title,
+        "category": "Other",
+        "servings": "2",
+        "difficulty": "Easy",
+        "prep_time": "10",
+        "cook_time": "20",
+        "instructions": "Do it.\nThen done.\n",
+        "ingredient_name": ing_names,
+        "ingredient_qty": ["1"] * len(ing_names),
+        "ingredient_unit": [""] * len(ing_names),
+        "ingredient_optional": [""] * len(ing_names),
+    }
+    r = client.post("/recipe/new", data=data, content_type="multipart/form-data")
+    assert r.status_code == 302, r.get_data(as_text=True)[:300]
+    return r.headers["Location"].rsplit("/", 1)[-1]
+
+
+def test_edit_category_without_ingredient_fields_keeps_ingredients(client):
+    rid = _make_recipe(client, f"Keep {__import__('uuid').uuid4().hex[:6]}",
+                       ["chicken breast", "garlic", "cream"])
+    before = appmod.get_recipe(int(rid))
+    assert len(before["ingredients"]) == 3
+    cats = client.get("/api/categories").get_json()
+    other = next(c["name"] for c in cats if c["name"] != "Other")
+    r = client.post(f"/recipe/{rid}/edit", data={
+        "title": before["title"],
+        "category": other,
+        "servings": before["servings"],
+        "difficulty": before["difficulty"],
+        "prep_time": before["prep_time"],
+        "cook_time": before["cook_time"],
+        "instructions": before["instructions"],
+    })
+    assert r.status_code == 302, r.get_data(as_text=True)[:300]
+    after = appmod.get_recipe(int(rid))
+    assert after["category_name"] == other
+    assert [i["name"] for i in after["ingredients"]] == \
+           [i["name"] for i in before["ingredients"]]
+
+
+def test_edit_with_empty_ingredient_fields_keeps_ingredients(client):
+    rid = _make_recipe(client, f"KeepBlank {__import__('uuid').uuid4().hex[:6]}",
+                       ["butter"])
+    before = appmod.get_recipe(int(rid))
+    assert len(before["ingredients"]) == 1
+    r = client.post(f"/recipe/{rid}/edit", data={
+        "title": before["title"],
+        "category": before["category_name"],
+        "servings": before["servings"],
+        "difficulty": before["difficulty"],
+        "prep_time": before["prep_time"],
+        "cook_time": before["cook_time"],
+        "instructions": before["instructions"],
+        "ingredient_name": "",
+        "ingredient_qty": "",
+        "ingredient_unit": "",
+        "ingredient_optional": "",
+    })
+    assert r.status_code == 302
+    after = appmod.get_recipe(int(rid))
+    assert [i["name"] for i in after["ingredients"]] == ["butter"]
+
+
+def test_edit_replaces_ingredients_when_names_sent(client):
+    rid = _make_recipe(client, f"Replace {__import__('uuid').uuid4().hex[:6]}",
+                       ["butter"])
+    before = appmod.get_recipe(int(rid))
+    r = client.post(f"/recipe/{rid}/edit", data={
+        "title": before["title"],
+        "category": before["category_name"],
+        "servings": before["servings"],
+        "difficulty": before["difficulty"],
+        "prep_time": before["prep_time"],
+        "cook_time": before["cook_time"],
+        "instructions": before["instructions"],
+        "ingredient_name": ["flour", "milk"],
+        "ingredient_qty": ["2", "1"],
+        "ingredient_unit": ["cups", "cup"],
+        "ingredient_optional": ["", ""],
+    })
+    assert r.status_code == 302
+    after = appmod.get_recipe(int(rid))
+    assert [i["name"] for i in after["ingredients"]] == ["flour", "milk"]
+
+
+def test_planner_add_recipe_linked_and_custom(client):
+    login(client)
+    rid = _make_recipe(client, f"Planned {__import__('uuid').uuid4().hex[:6]}", ["spinach"])
+    title = appmod.get_recipe(int(rid))["title"]
+
+    r = client.get("/planner")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "planner.js" in body and "recipe-list" not in body
+
+    r = client.post("/api/meals", json={"name": title})
+    body = r.get_json()
+    assert body["ok"] is True
+    assert body["meal"]["recipe_id"] is None
+    assert body["meal"]["name"] == title
+
+    r = client.post("/api/meals", json={"name": "Leftover night"})
+    custom = r.get_json()["meal"]
+    assert custom["recipe_id"] is None
+    assert custom["name"] == "Leftover night"
+
+    rows = client.get("/api/meals").get_json()
+    ids = {row["id"] for row in rows}
+    assert {body["meal"]["id"], custom["id"]} <= ids
+
+    for mid in ids:
+        assert client.delete(f"/api/meals/{mid}").get_json()["ok"] is True
+    assert client.delete(f"/api/meals/{body['meal']['id']}").status_code == 404
+    assert client.get("/api/meals").get_json() == []
+
+
+def test_planner_add_blank_name(client):
+    login(client)
+    assert client.post("/api/meals", json={"name": "  "}).status_code == 400
+    assert client.post("/api/meals", json={}).status_code == 400
+
+
+def test_add_recipe_to_shopping_adds_meal(client):
+    rid = int(_make_recipe(client, f"ShopMeal {__import__('uuid').uuid4().hex[:6]}",
+                           ["flour", "milk"]))
+    title = appmod.get_recipe(rid)["title"]
+    r = client.post(f"/recipe/{rid}/ingredients")
+    body = r.get_json()
+    assert body["added"] == 2 and body["meal_added"] is True
+    meals = client.get("/api/meals").get_json()
+    matches = [m for m in meals if m["recipe_id"] == rid]
+    assert len(matches) == 1 and matches[0]["name"] == title
+
+    r = client.post(f"/recipe/{rid}/ingredients")
+    assert r.get_json()["meal_added"] is False
+    meals = client.get("/api/meals").get_json()
+    assert len([m for m in meals if m["recipe_id"] == rid]) == 1
+
+    rid2 = int(_make_recipe(client, f"ShopMeal2 {__import__('uuid').uuid4().hex[:6]}",
+                            ["salt"]))
+    r = client.post(f"/recipe/{rid2}/ingredients", json={"ingredients": ["no such thing"]})
+    assert r.get_json()["added"] == 0 and r.get_json()["meal_added"] is False
+    assert not any(m["recipe_id"] == rid2 for m in client.get("/api/meals").get_json())
+
+    for m in matches:
+        client.delete(f"/api/meals/{m['id']}")
