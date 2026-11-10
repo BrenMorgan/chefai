@@ -192,6 +192,17 @@ def test_history_page_route(client):
     assert "history.js" in body
 
 
+def test_spoons_and_cups_kept_imperial():
+    # tablespoons, teaspoons and cups stay as written; mass/large volumes convert
+    assert appmod.to_metric(2, "tbsp") == (2, "tbsp")
+    assert appmod.to_metric(1.5, "teaspoons") == (1.5, "teaspoons")
+    assert appmod.to_metric(1, "cup") == (1, "cup")
+    assert appmod.to_metric(2, "cups") == (2, "cups")
+    assert appmod.to_metric(8, "oz") == (227, "g")
+    assert appmod.to_metric(2, "pints") == (946, "ml")
+    assert appmod.to_metric(3, "cans") == (3, "cans")
+
+
 def test_parse_and_metric():
     name, qty, unit = appmod.parse_ingredient_text("2 lbs ground beef")
     assert name == "ground beef"

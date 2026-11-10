@@ -760,9 +760,34 @@ IMPORT_HEADERS = {
 }
 IMPORT_TIMEOUT = 15
 IMPORT_IMAGE_MAX = 16 * 1024 * 1024
-# Convert imported imperial measures (lb, oz, cups, tbsp, ...) to metric.
+# Convert imported imperial measures (lb, oz, pints, ...) to metric.
 IMPORT_METRIC = (os.environ.get("IMPORT_METRIC", "1").strip().lower()
                  not in ("0", "false", "no", "off"))
+
+# Spoon and cup measures are left exactly as written on import: "2 tbsp",
+# "1 tsp" and "1 1/2 cups" are what a cook reads straight off the page, and
+# "30 ml" / "7 ml" / "355 ml" in a shopping list is harder to use, not easier.
+# Mass (oz/lb) and larger volumes (fl oz, pint, quart, gallon) still convert.
+# Override with IMPORT_KEEP_IMPERIAL: a comma list of units to keep, or "" to
+# convert everything (the old v1.13.x behaviour).
+_KEEP_IMPERIAL_ALIASES = {
+    "tbsp": {"tbsp", "tablespoon", "tablespoons"},
+    "tsp": {"tsp", "teaspoon", "teaspoons"},
+    "cup": {"cup", "cups"},
+}
+
+
+def _keep_imperial_units(raw):
+    keep = set()
+    for name in (raw or "").split(","):
+        name = name.strip().lower()
+        if name:
+            keep |= _KEEP_IMPERIAL_ALIASES.get(name, {name})
+    return keep
+
+
+IMPORT_KEEP_IMPERIAL = _keep_imperial_units(
+    os.environ.get("IMPORT_KEEP_IMPERIAL", "tbsp,tsp,cup"))
 
 _FRACS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3,
           "⅛": 0.125, "⅜": 0.375, "⅝": 0.625, "⅞": 0.875}
@@ -831,6 +856,8 @@ def to_metric(qty, unit):
     try:
         qty = float(qty)
     except (TypeError, ValueError):
+        return qty, unit
+    if u in IMPORT_KEEP_IMPERIAL:      # tbsp / tsp / cup stay as written
         return qty, unit
     if not qty or u not in _METRIC_MASS and u not in _METRIC_VOLUME:
         return qty, unit
@@ -2492,7 +2519,7 @@ def no_cache(response):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.53", "categories": fetch_categories(),
+    return {"app_version": "1.13.54", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

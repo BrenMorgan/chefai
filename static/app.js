@@ -92,9 +92,15 @@ const SHOP_UNIT_NAMES = {
   pt: 'pint', pint: 'pint', pints: 'pint',
   qt: 'quart', quart: 'quart', quarts: 'quart',
   cup: 'cup', cups: 'cup', c: 'cup',
+  tbsp: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp',
+  tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
 };
+// Spoons and cups are left exactly as written: "2 tbsp" / "1 cup" read the same
+// to a cook in either measuring system, so there is nothing to convert.
+const SHOP_KEEP_UNITS = new Set(['cup', 'tbsp', 'tsp']);
 function shopConvertQty(value, unit) {
   const u = SHOP_UNIT_NAMES[String(unit || '').toLowerCase()] || String(unit || '').toLowerCase().replace(/s$/, '');
+  if (SHOP_KEEP_UNITS.has(u)) return { q: value, u: String(unit || '') };
   if (!u || value == null || !isFinite(value)) return { q: value, u: String(unit || '') };
   const imp = loadSettings().units !== 'metric';
   if (imp) {

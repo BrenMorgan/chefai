@@ -14,7 +14,7 @@ installable on Android as a PWA. Python + Flask + SQLite, no external databases.
 - **Supermarket layouts**: give each store its own aisle order, so the list groups items the way
   you actually walk that shop (per-device; edited on the **Supermarket** page)
 - **PWA**: Android Chrome → *Add to Home screen* gives a full-screen app that works offline once cached
-- **URL import**: paste a recipe link on the Add page to auto-fill title, ingredients, times, method, and photo (falls back to a generic dish image). Imperial measures (lb, oz, cups, tbsp, tsp, pints, etc.) are converted to metric (g/kg, ml/l) automatically.
+- **URL import**: paste a recipe link on the Add page to auto-fill title, ingredients, times, method, and photo (falls back to a generic dish image). Imperial measures are converted to metric (lb/oz → g/kg, pints/quarts/gallons → ml/l) automatically — but tablespoons, teaspoons and cups are kept exactly as written, because "2 tbsp" is more use in a shop than "30 ml".
 - **Shared password**: set `RECIPES_PASSWORD` and every page/API requires sign-in (long-lived cookie per device)
 - **Print**: a 🖨 Print button on each recipe and on the shopping list produces a tidy light-themed page headed with the app logo and "Chefai"
 - Dark orange theme to match the desktop; responsive for phones
@@ -83,9 +83,15 @@ strong one). Set it empty to disable auth.
 ## Import options
 
 - `IMPORT_METRIC` (default `1`): convert imported imperial measures to metric.
-  Set to `0` in `~/.local/share/recipes-server/.env` and restart to keep the
-  original units. Weights (oz/lb) become g/kg; volumes (cups/tbsp/tsp/pints/
-  quarts/gallons) become ml/l; counts (cans, cloves, slices) are unchanged.
+  Set to `0` in `~/.local/share/recipes-server/.env` and restart to keep every
+  original unit. Weights (oz/lb) become g/kg; larger volumes (fl oz, pints,
+  quarts, gallons) become ml/l; counts (cans, cloves, slices) are unchanged.
+- `IMPORT_KEEP_IMPERIAL` (default `tbsp,tsp,cup`): units left **as written** on
+  import. Spoons and cups are deliberately not converted — "2 tbsp" / "1 cup"
+  are easier to use than "30 ml" / "237 ml", and they read the same in both
+  measuring systems. Set it empty (`IMPORT_KEEP_IMPERIAL=`) to convert
+  everything, or narrow it to e.g. `cup`. The same rule applies on the shopping
+  list and recipe pages, so amounts aren't re-converted for display.
 
 ## Layout
 
