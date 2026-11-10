@@ -55,7 +55,7 @@
       <a href="{{ url_for('scan') }}" class="{{ 'active' if request.endpoint == 'scan' }}" data-link>Scan</a>
       <a href="{{ url_for('history') }}" class="{{ 'active' if request.endpoint == 'history' }}" data-link>History</a>
       <a href="{{ url_for('planner') }}" class="{{ 'active' if request.endpoint == 'planner' }}" data-link>Meal Plan</a>
-      <a href="{{ url_for('options') }}" class="{{ 'active' if request.endpoint == 'options' }}" data-link>Options</a>
+      <a href="{{ url_for('options') }}" class="{{ 'active' if request.endpoint == 'options' }}" data-link>Supermarket</a>
       <a href="{{ url_for('settings') }}" class="{{ 'active' if request.endpoint == 'settings' }}" data-link>Settings</a>
       {% if auth_enabled %}<a href="{{ url_for('logout') }}">Log out</a>{% endif %}
     </div>

@@ -794,7 +794,7 @@ if (document.getElementById('shop-list')) {
       });
       chipsEl.appendChild(chip);
     });
-    const opt = el('button', 'chip store-opt', '⚙ Options');
+    const opt = el('button', 'chip store-opt', '⚙ Supermarket');
     opt.type = 'button';
     opt.addEventListener('click', () => { window.location.href = '/options'; });
     chipsEl.appendChild(opt);

@@ -11,6 +11,8 @@ installable on Android as a PWA. Python + Flask + SQLite, no external databases.
 - **Recipe photos**: upload a picture (from your phone's gallery or camera) when creating/editing a recipe; shown on the detail page and as a card thumbnail
 - **Add a recipe's ingredients to the shopping list** in one tap
 - **Shopping list**: tick items off, merge duplicates, add manual items, clear checked / all
+- **Supermarket layouts**: give each store its own aisle order, so the list groups items the way
+  you actually walk that shop (per-device; edited on the **Supermarket** page)
 - **PWA**: Android Chrome → *Add to Home screen* gives a full-screen app that works offline once cached
 - **URL import**: paste a recipe link on the Add page to auto-fill title, ingredients, times, method, and photo (falls back to a generic dish image). Imperial measures (lb, oz, cups, tbsp, tsp, pints, etc.) are converted to metric (g/kg, ml/l) automatically.
 - **Shared password**: set `RECIPES_PASSWORD` and every page/API requires sign-in (long-lived cookie per device)

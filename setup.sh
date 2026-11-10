@@ -25,7 +25,8 @@ fi
 echo "==> Copying application files"
 rsync -a --delete \
   --exclude venv --exclude recipes.db --exclude uploads --exclude __pycache__ \
-  --exclude .env --exclude .secret --exclude reports \
+  --exclude .env --exclude .secret --exclude reports --exclude .git \
+  --exclude 'recipes.db.bak.*' --exclude .pytest_cache \
   "$SRC/" "$APP_DIR/"
 
 ENV_FILE="$APP_DIR/.env"
