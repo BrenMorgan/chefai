@@ -652,14 +652,20 @@ if (document.getElementById('shop-list')) {
       g.allChecked = g.allChecked && !!it.checked;
     }
     for (const g of groups.values()) {
+      // Bucket by canonical unit so "cup"/"cups" and "grams"/"g" add up instead
+      // of showing as separate amounts; keep the first spelling for display.
       const byUnit = new Map();
       for (const p of g.parts) {
-        const u = p.unit || '';
-        byUnit.set(u, (byUnit.get(u) || 0) + p.qty);
+        const raw = String(p.unit || '');
+        const canon = SHOP_UNIT_NAMES[raw.toLowerCase()] || raw.toLowerCase();
+        const cur = byUnit.get(canon) || { unit: raw, qty: 0 };
+        cur.qty += p.qty;
+        if (!cur.unit) cur.unit = raw;
+        byUnit.set(canon, cur);
       }
       g.amounts = [...byUnit.entries()]
         .sort((a, b) => (a[0] || 'zz').localeCompare(b[0] || 'zz'))
-        .map(([u, q]) => shopQtyStr(q, u));
+        .map(([canon, b]) => shopQtyStr(b.qty, canon === 'cup' && Math.abs(b.qty) > 1 ? 'cups' : b.unit));
       g.total = g.amounts.join(' + ');
       if (g.ids.length > 1 && new Set(g.parts.map((p) => p.source_recipe_id)).size === 1) {
         g.repeated = true;
