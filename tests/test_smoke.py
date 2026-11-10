@@ -845,3 +845,103 @@ def test_add_recipe_to_shopping_adds_meal(client):
 
     for m in matches:
         client.delete(f"/api/meals/{m['id']}")
+
+
+def test_jsonld_ingredient_sections_and_notes():
+    html = """
+    <html><body>
+      <h1>Cheese Sauce</h1>
+      <script type="application/ld+json">
+      {"@context": "https://schema.org", "@type": "Recipe", "name": "Cheese Sauce",
+       "recipeIngredient": ["1 cup milk", "2 tbsp flour", "1/2 cup cheese"],
+       "recipeInstructions": "Warm the milk.\\nWhisk in the flour."}
+      </script>
+      <h2>Ingredients</h2>
+      <h3>For the sauce</h3>
+      <ul><li>1 cup milk</li><li>2 tbsp flour</li></ul>
+      <h3>For the topping</h3>
+      <ul><li>1/2 cup cheese</li></ul>
+      <h2>Method</h2><p>Warm the milk.</p>
+      <h3>Notes</h3>
+      <p>Whole milk makes a richer sauce.</p>
+      <ul><li>Keeps two days in the fridge</li></ul>
+      <h3>Nutrition</h3><p>500 kcal</p>
+    </body></html>"""
+    rec = appmod._jsonld_from_html(html, "https://example.com/sauce")
+    assert rec["ingredients"] == ["1 cup milk", "2 tbsp flour", "1/2 cup cheese"]
+    assert rec["sections"] == ["For the sauce", "For the sauce", "For the topping"]
+    assert "Whole milk makes a richer sauce." in rec["notes"]
+    assert "Keeps two days in the fridge" in rec["notes"]
+    assert "500 kcal" not in rec["notes"]
+
+
+def test_recipe_sections_and_notes_roundtrip(client):
+    login(client)
+    title = f"Sectioned {__import__('uuid').uuid4().hex[:6]}"
+    r = client.post("/recipe/new", data={
+        "title": title,
+        "category": "Other",
+        "servings": "2",
+        "difficulty": "Easy",
+        "prep_time": "10",
+        "cook_time": "20",
+        "instructions": "Mix it.",
+        "notes": "Best eaten warm.\n- Keeps 2 days",
+        "ingredient_name": ["flour", "milk", "sugar"],
+        "ingredient_qty": ["200", "300", "50"],
+        "ingredient_unit": ["g", "ml", "g"],
+        "ingredient_optional": ["", "", ""],
+        "ingredient_section": ["Base", "Base", "Icing"],
+    }, content_type="multipart/form-data")
+    assert r.status_code == 302
+    rid = int(r.headers["Location"].rsplit("/", 1)[-1])
+    rec = appmod.get_recipe(rid)
+    assert [(s, [i["name"] for i in rows]) for s, rows in rec["ingredient_groups"]] == [
+        ("Base", ["flour", "milk"]), ("Icing", ["sugar"]),
+    ]
+    assert rec["notes"] == "Best eaten warm.\n- Keeps 2 days"
+
+    page = client.get(f"/recipe/{rid}").get_data(as_text=True)
+    assert "ing-sec-title" in page
+    assert ">Base<" in page and ">Icing<" in page
+    assert "Best eaten warm." in page
+    assert "• Keeps 2 days" in page
+
+
+def test_recipe_without_sections_renders_one_flat_list(client):
+    rid = _make_recipe(client, f"Flat {__import__('uuid').uuid4().hex[:6]}", ["salt", "pepper"])
+    rec = appmod.get_recipe(int(rid))
+    assert [(s, len(rows)) for s, rows in rec["ingredient_groups"]] == [("", 2)]
+    page = client.get(f"/recipe/{rid}").get_data(as_text=True)
+    assert "ing-sec-title" not in page
+
+
+def test_import_payload_carries_sections_and_notes(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(appmod, "scrape_recipe", lambda url: {
+        "title": "Imported Sauce",
+        "ingredients": ["1 cup milk", "2 tbsp flour", "1/2 cup cheese"],
+        "sections": ["For the sauce", "For the sauce", "Topping"],
+        "notes": "Whole milk is best.",
+        "instructions": "Warm it.",
+        "image": "", "og_image": "", "yields": 2, "prep": 5, "cook": 5,
+        "category": "",
+    })
+    monkeypatch.setattr(appmod, "placeholder_image", lambda cat: "")
+    r = client.post("/api/import/analyze", json={"url": "https://example.com/sauce"})
+    body = r.get_json()
+    assert body["ok"] is True
+    recipe = body["recipe"]
+    assert recipe["notes"] == "Whole milk is best."
+    assert [i["section"] for i in recipe["ingredients"]] == [
+        "For the sauce", "For the sauce", "Topping",
+    ]
+    assert [i["unit"] for i in recipe["ingredients"]] == ["cup", "tbsp", "cup"]
+
+
+def test_qty_filter_hides_float_noise():
+    assert appmod.fmt_qty(2) == "2"
+    assert appmod.fmt_qty(0.5) == "0.5"
+    assert appmod.fmt_qty(2 / 3) == "0.67"
+    assert appmod.fmt_qty(1.25) == "1.25"
+    assert appmod.fmt_qty("") == ""

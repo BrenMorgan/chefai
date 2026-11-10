@@ -469,6 +469,7 @@ def init_db():
             cook_time INTEGER DEFAULT 20,
             instructions TEXT DEFAULT '',
             image TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
         );
@@ -480,6 +481,7 @@ def init_db():
             qty REAL DEFAULT 1,
             unit TEXT DEFAULT '',
             is_optional INTEGER DEFAULT 0,
+            section TEXT DEFAULT '',
             FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
         );
 
@@ -542,6 +544,14 @@ def init_db():
     rcols = [r[1] for r in db.execute("PRAGMA table_info(recipes)").fetchall()]
     if "image" not in rcols:
         db.execute("ALTER TABLE recipes ADD COLUMN image TEXT DEFAULT ''")
+
+    # Migration: recipe notes (a "Notes"/"Tips" block from the source page) and
+    # per-ingredient section headings ("For the sauce", "Icing", …).
+    if "notes" not in rcols:
+        db.execute("ALTER TABLE recipes ADD COLUMN notes TEXT DEFAULT ''")
+    icols = [r[1] for r in db.execute("PRAGMA table_info(ingredients)").fetchall()]
+    if "section" not in icols:
+        db.execute("ALTER TABLE ingredients ADD COLUMN section TEXT DEFAULT ''")
 
     # Seed the default categories ONLY on a fresh database. Earlier versions
     # ran INSERT OR IGNORE here on every startup, so a category the user
@@ -673,11 +683,23 @@ def get_recipe(recipe_id):
     recipe = dict(row)
     recipe["ingredients"] = [
         dict(i) for i in db.execute(
-            "SELECT * FROM ingredients WHERE recipe_id = ? ORDER BY is_optional, id",
+            "SELECT * FROM ingredients WHERE recipe_id = ? ORDER BY id",
             (recipe_id,),
         )
     ]
+    recipe["ingredient_groups"] = group_ingredients(recipe["ingredients"])
     return recipe
+
+
+def group_ingredients(rows):
+    """Split an ordered ingredient list into contiguous ``(section, rows)`` runs."""
+    groups = []
+    for row in rows:
+        section = (row.get("section") or "").strip()
+        if not groups or groups[-1][0] != section:
+            groups.append((section, []))
+        groups[-1][1].append(row)
+    return groups
 
 
 def fetch_categories():
@@ -696,6 +718,7 @@ def parse_ingredient_rows():
     qty = request.form.getlist("ingredient_qty")
     unit = request.form.getlist("ingredient_unit")
     optional = request.form.getlist("ingredient_optional")
+    section = request.form.getlist("ingredient_section")
     out = []
     for idx, name in enumerate(names):
         clean = (name or "").strip()
@@ -707,7 +730,8 @@ def parse_ingredient_rows():
             q = 0.0
         u = (unit[idx] if idx < len(unit) else "").strip()
         opt = 1 if (idx < len(optional) and optional[idx]) else 0
-        out.append((clean, q if q else 1, u, opt))
+        sec = (section[idx] if idx < len(section) else "").strip()[:60]
+        out.append((clean, q if q else 1, u, opt, sec))
     return out
 
 
@@ -1052,6 +1076,135 @@ def og_image_from_html(html, base):
     return None
 
 
+_HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+# Headings that are structure, not ingredient sections ("Ingredients", "Method").
+_SECTION_DENY_RE = re.compile(
+    r"^(?:ingredients?|method|instructions?|directions|steps?|notes?|tips?|"
+    r"nutrition\w*|equipment|video|comments?|reviews?|save|rate|print|share|"
+    r"you may also like|more recipes|advertisement)\b", re.I)
+_NOTES_RE = re.compile(
+    r"^(?:(?:recipe|cook'?s?|chef'?s?|nagi'?s?)\s+)?notes?\b|"
+    r"^(?:top\s+)?tips?\b|^variations?\b|^serving suggestions?\b", re.I)
+_BLOCK_TAGS = ("p", "li", "span", "div")
+
+
+def _squash(el):
+    return " ".join(el.get_text(" ", strip=True).split())
+
+
+def _clean_label(text):
+    """Normalise a heading into a usable section name, or '' if it isn't one."""
+    label = (text or "").strip().rstrip(":").strip()
+    if not label or len(label) > 60 or not re.search(r"[A-Za-z]", label):
+        return ""
+    if _SECTION_DENY_RE.match(label):
+        return ""
+    return label
+
+
+def _norm_ingredient(text):
+    return " ".join(str(text or "").lower().split()).strip(" .,;:-()")
+
+
+def _dedupe_lines(lines):
+    """Drop lines already contained in a longer one (nested markup repeats text)."""
+    kept = []
+    for raw in lines:
+        body = raw.lstrip("- ").strip()
+        if not body or any(body == k[1] or body in k[1] for k in kept):
+            continue
+        kept = [k for k in kept if k[1] not in body]
+        kept.append((raw.startswith("- "), body))
+    return [("- " if bullet else "") + body for bullet, body in kept]
+
+
+def _block_lines(node):
+    """Text of a block element as a list of lines, bullets preserved."""
+    if node.name in ("ul", "ol"):
+        return ["- " + _squash(li) for li in node.find_all("li", recursive=False)
+                if _squash(li)]
+    if not node.find(True):
+        text = _squash(node)
+        return [text] if text else []
+    lines = []
+    for child in node.find_all(_BLOCK_TAGS):
+        if child.find(_BLOCK_TAGS):       # container: its leaves are picked up
+            continue
+        text = _squash(child)
+        if text:
+            lines.append("- " + text if child.name == "li" else text)
+    return lines
+
+
+def _notes_from_html(html):
+    """Pull a "Notes"/"Tips"/"Variations" block out of the page as plain text."""
+    if BeautifulSoup is None or not html:
+        return ""
+    soup = BeautifulSoup(html, "html.parser")
+    heading = None
+    for el in soup.find_all(_HEADING_TAGS):
+        if _NOTES_RE.match(_squash(el).strip()):
+            heading = el
+            break
+    if heading is None:
+        return ""
+    level = int(heading.name[1])
+    lines = []
+    for sib in heading.find_next_siblings():
+        if sib.name in _HEADING_TAGS and int(sib.name[1]) <= level:
+            break
+        lines.extend(_block_lines(sib))
+        if sum(len(x) for x in lines) > 1800:
+            break
+    text = "\n".join(_dedupe_lines(lines))
+    return text[:2000].strip() if len(text) > 20 else ""
+
+
+def _ingredient_sections(html, items):
+    """Section heading each ingredient string sits under ('' when there is none).
+
+    Walks the page once: the "Ingredients" heading opens the region, headings
+    inside it name the sections ("For the sauce", "Icing"), and the next heading
+    at the same or higher level closes it again.
+    """
+    if BeautifulSoup is None or not html or not items:
+        return ["" for _ in items]
+    soup = BeautifulSoup(html, "html.parser")
+    wanted = {}
+    for idx, text in enumerate(items):
+        key = _norm_ingredient(text)
+        if key and key not in wanted:
+            wanted[key] = idx
+    out = [""] * len(items)
+    in_block = False
+    block_level = 1
+    section = ""
+    for el in soup.find_all(True):
+        name = el.name
+        if name in ("script", "style", "noscript"):
+            continue
+        if name in _HEADING_TAGS:
+            text = _squash(el)
+            level = int(name[1])
+            if re.match(r"^ingredients?\b", text, re.I):
+                in_block, block_level, section = True, level, ""
+            elif in_block:
+                if level <= block_level:
+                    in_block = False
+                else:
+                    section = _clean_label(text) or section
+            continue
+        if not in_block:
+            continue
+        text = _squash(el)
+        if not text or len(text) > 160:
+            continue
+        idx = wanted.get(_norm_ingredient(text))
+        if idx is not None:
+            out[idx] = section
+    return out
+
+
 def _recipe_title(recipe, html):
     """Recipe name from JSON-LD, falling back to og:title then <title>."""
     name = (recipe.get("name") or "").strip()
@@ -1131,6 +1284,7 @@ def _jsonld_from_html(html, url):
         x = str(x).strip()
         if x:
             clean_ingredients.append(x)
+    sections = _ingredient_sections(html, clean_ingredients)
 
     yield_v = recipe.get("recipeYield")
     servings = None
@@ -1144,6 +1298,8 @@ def _jsonld_from_html(html, url):
     return {
         "title": title,
         "ingredients": clean_ingredients,
+        "sections": sections,
+        "notes": _notes_from_html(html),
         "instructions": "\n".join(steps),
         "image": _first_image(recipe.get("image")),
         "og_image": og_image_from_html(html, url),
@@ -1226,6 +1382,8 @@ def _microdata_recipe(html, url):
     return {
         "title": title,
         "ingredients": ingredients,
+        "sections": _ingredient_sections(html, ingredients),
+        "notes": _notes_from_html(html),
         "instructions": "\n".join(steps),
         "image": image or og_image_from_html(html, url),
         "og_image": og_image_from_html(html, url),
@@ -1238,8 +1396,22 @@ def _microdata_recipe(html, url):
 
 def _scraper_to_dict(s, html=None, url=None):
     """Normalize a recipe-scrapers AbstractScraper into our dict."""
-    ingredients = s.ingredients()
-    if not (s.title() and ingredients):
+    items, sections = [], []
+    try:
+        groups = s.ingredient_groups()
+    except Exception:
+        groups = None
+    for group in groups or []:
+        purpose = _clean_label(str(getattr(group, "purpose", "") or ""))
+        for ing in getattr(group, "ingredients", None) or []:
+            text = str(ing).strip()
+            if text:
+                items.append(text)
+                sections.append(purpose)
+    if not items:
+        items = [str(x).strip() for x in s.ingredients()]
+        sections = ["" for _ in items]
+    if not (s.title() and items):
         return None
     try:
         prep = int(s.prep_time() or 0) or None
@@ -1267,7 +1439,9 @@ def _scraper_to_dict(s, html=None, url=None):
     og = og_image_from_html(html, url) if html else None
     return {
         "title": s.title().strip(),
-        "ingredients": [str(x).strip() for x in ingredients],
+        "ingredients": items,
+        "sections": sections,
+        "notes": _notes_from_html(html) if html else "",
         "instructions": "\n".join(_split_instructions(s.instructions())),
         "image": image,
         "og_image": og,
@@ -1556,30 +1730,33 @@ def upsert_recipe(recipe_id=None):
         _int("prep_time", 10),
         _int("cook_time", 20),
         request.form.get("instructions", "").strip(),
+        request.form.get("notes", "").strip(),
     )
 
     if recipe_id is None:
         cur = db.execute(
             """INSERT INTO recipes
-               (title, category_id, servings, difficulty, prep_time, cook_time, instructions)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (title, category_id, servings, difficulty, prep_time, cook_time,
+                instructions, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             fields,
         )
         recipe_id = cur.lastrowid
     else:
         db.execute(
             """UPDATE recipes SET title=?, category_id=?, servings=?, difficulty=?,
-               prep_time=?, cook_time=?, instructions=? WHERE id=?""",
+               prep_time=?, cook_time=?, instructions=?, notes=? WHERE id=?""",
             fields + (recipe_id,),
         )
     ing_rows = list(parse_ingredient_rows())
-    if recipe_id is None or any(name for name, _q, _u, _o in ing_rows):
+    if recipe_id is None or any(row[0] for row in ing_rows):
         db.execute("DELETE FROM ingredients WHERE recipe_id = ?", (recipe_id,))
-        for name, q, u, opt in ing_rows:
+        for name, q, u, opt, sec in ing_rows:
             db.execute(
-                """INSERT INTO ingredients (recipe_id, name, qty, unit, is_optional)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (recipe_id, name, q, u, opt),
+                """INSERT INTO ingredients
+                   (recipe_id, name, qty, unit, is_optional, section)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (recipe_id, name, q, u, opt, sec),
             )
 
     old_img = db.execute(
@@ -1931,15 +2108,17 @@ def import_analyze():
         return jsonify({"ok": False,
                         "error": "No recipe data found on that page."}), 422
 
+    sections = rec.get("sections") or []
     ingredients = []
-    for raw in rec["ingredients"][:60]:
+    for pos, raw in enumerate(rec["ingredients"][:60]):
         parsed = parse_ingredient_text(raw)
         if parsed:
             name, qty, unit = parsed
             if IMPORT_METRIC:
                 qty, unit = to_metric(qty, unit)
-            ingredients.append({"name": name, "qty": qty,
-                                "unit": unit, "is_optional": False})
+            ingredients.append({"name": name, "qty": qty, "unit": unit,
+                                "is_optional": False,
+                                "section": sections[pos] if pos < len(sections) else ""})
     if not ingredients:
         return jsonify({"ok": False,
                         "error": "No usable ingredients found on that page."}), 422
@@ -1964,6 +2143,7 @@ def import_analyze():
         "prep_time": prep or 10,
         "cook_time": cook or 20,
         "instructions": rec.get("instructions") or "",
+        "notes": rec.get("notes") or "",
         "ingredients": ingredients,
         "image": image,
     }})
@@ -2517,9 +2697,21 @@ def no_cache(response):
     return response
 
 
+@app.template_filter("qty")
+def fmt_qty(value):
+    """Render a stored quantity without float noise: 2, 0.5, 0.67, 1.25."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return value
+    if v == int(v):
+        return "%d" % v
+    return ("%.2f" % v).rstrip("0").rstrip(".")
+
+
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.55", "categories": fetch_categories(),
+    return {"app_version": "1.13.56", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

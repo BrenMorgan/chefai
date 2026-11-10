@@ -32,16 +32,19 @@
         <span id="add-recipe-label">Add all to shopping list</span>
       </button>
     </div>
+    {% for section, items in recipe.ingredient_groups %}
+    {% if section %}<h3 class="ing-sec-title">{{ section }}</h3>{% endif %}
     <ul class="ingredients">
-      {% for ing in recipe['ingredients'] %}
+      {% for ing in items %}
       <li class="ing {{ 'opt' if ing.is_optional }}" data-ing="{{ ing.name }}" title="Tap to include/exclude">
         <span class="ing-check" aria-hidden="true">✓</span>
-        <span class="amt">{{ '%.0f' % ing.qty if ing.qty == ing.qty|int else ing.qty }} {{ ing.unit }}</span>
+        <span class="amt">{{ ing.qty|qty }} {{ ing.unit }}</span>
         <span class="nm">{{ ing.name }}</span>
         {% if ing.is_optional %}<small class="opt-tag">optional</small>{% endif %}
       </li>
       {% endfor %}
     </ul>
+    {% endfor %}
     <p class="ing-hint">Tap an ingredient to include it or leave it out.</p>
   </section>
 
@@ -53,6 +56,16 @@
       {% endfor %}
     </ol>
   </section>
+
+  {% if recipe.notes %}
+  <section class="notes-sec">
+    <h2>Notes</h2>
+    {% for line in recipe.notes.split('\n') if line.strip() %}
+    {% set line = line.strip() %}
+    <p>{{ '• ' ~ line[2:]|trim if line.startswith('- ') else line }}</p>
+    {% endfor %}
+  </section>
+  {% endif %}
 
   <div class="detail-actions">
     <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>

@@ -5,13 +5,17 @@
 
   const form = document.getElementById('recipe-form');
 
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  }
+
   function rowMarkup(ing) {
     const wrap = document.createElement('div');
     wrap.className = 'ing-row';
     wrap.innerHTML = `
-      <input type="text" class="ing-name" placeholder="Ingredient name" value="${(ing.name || '').replace(/"/g, '&quot;')}">
-      <input type="number" step="any" min="0" class="ing-qty" placeholder="Qty" value="${ing.qty || ''}">
-      <input type="text" class="ing-unit" placeholder="Unit" value="${(ing.unit || '').replace(/"/g, '&quot;')}">
+      <input type="text" class="ing-name" placeholder="Ingredient name" value="${esc(ing.name)}">
+      <input type="number" step="any" min="0" class="ing-qty" placeholder="Qty" value="${esc(ing.qty)}">
+      <input type="text" class="ing-unit" placeholder="Unit" value="${esc(ing.unit)}">
       <label class="opt-label" title="Optional ingredient">
         <input type="checkbox" class="ing-opt" ${ing.optional ? 'checked' : ''}>
       </label>`;
@@ -25,43 +29,94 @@
     return wrap;
   }
 
+  function sectionMarkup(name) {
+    const wrap = document.createElement('div');
+    wrap.className = 'ing-sec';
+    wrap.innerHTML = `
+      <input type="text" class="ing-sec-name" placeholder="Section name (e.g. Sauce, Icing)"
+             value="${esc(name)}">
+      <span class="ing-sec-tag" title="Ingredients below belong to this section">section</span>`;
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'remove-btn';
+    rm.title = 'Remove section (its ingredients stay)';
+    rm.textContent = '✕';
+    rm.addEventListener('click', () => wrap.remove());
+    wrap.appendChild(rm);
+    return wrap;
+  }
+
   function addRow(ing) {
     editor.appendChild(rowMarkup(ing || { name: '', qty: '', unit: '', optional: false }));
   }
 
+  function addSection(name, withRow) {
+    const sec = sectionMarkup(name || '');
+    editor.appendChild(sec);
+    if (withRow) addRow();
+    const input = sec.querySelector('.ing-sec-name');
+    if (!name) input.focus();
+    return sec;
+  }
+
   function setIngredients(list) {
-    editor.querySelectorAll('.ing-row').forEach((r) => r.remove());
+    editor.innerHTML = '';
     if (!list.length) {
       addRow();
       addRow();
       return;
     }
-    (list || []).forEach((i) => addRow({ name: i.name, qty: i.qty, unit: i.unit, optional: !!i.is_optional }));
+    let current = null;
+    list.forEach((i) => {
+      const section = (i.section || '').trim();
+      if (section && section !== current) {
+        addSection(section, false);
+        current = section;
+      }
+      addRow({
+        name: i.name,
+        qty: i.qty != null ? String(i.qty) : '',
+        unit: i.unit || '',
+        optional: !!i.is_optional,
+      });
+    });
   }
 
   document.getElementById('add-ing-row').addEventListener('click', () => addRow());
+  const addSecBtn = document.getElementById('add-ing-section');
+  if (addSecBtn) {
+    addSecBtn.addEventListener('click', () => addSection('', true));
+  }
 
   const initial = (window.existingIngredients || []).map((i) => ({
     name: i.name || '',
     qty: i.qty != null ? String(i.qty) : '',
     unit: i.unit || '',
     optional: !!(i.is_optional),
+    section: i.section || '',
   }));
   setIngredients(initial);
 
   form.addEventListener('submit', () => {
-    editor.querySelectorAll('.ing-row').forEach((row) => {
-      const h = (name, value) => {
-        const i = document.createElement('input');
-        i.type = 'hidden';
-        i.name = name;
-        i.value = value;
-        editor.appendChild(i);
-      };
-      h('ingredient_name', row.querySelector('.ing-name').value.trim());
-      h('ingredient_qty', row.querySelector('.ing-qty').value);
-      h('ingredient_unit', row.querySelector('.ing-unit').value.trim());
-      h('ingredient_optional', row.querySelector('.ing-opt').checked ? '1' : '');
+    const h = (name, value) => {
+      const i = document.createElement('input');
+      i.type = 'hidden';
+      i.name = name;
+      i.value = value;
+      editor.appendChild(i);
+    };
+    let section = '';
+    Array.from(editor.children).forEach((node) => {
+      if (node.classList.contains('ing-sec')) {
+        section = node.querySelector('.ing-sec-name').value.trim();
+        return;
+      }
+      if (!node.classList.contains('ing-row')) return;
+      h('ingredient_name', node.querySelector('.ing-name').value.trim());
+      h('ingredient_qty', node.querySelector('.ing-qty').value);
+      h('ingredient_unit', node.querySelector('.ing-unit').value.trim());
+      h('ingredient_optional', node.querySelector('.ing-opt').checked ? '1' : '');
+      h('ingredient_section', section);
     });
   });
 
@@ -114,6 +169,7 @@
         document.getElementById('prep_time').value = r.prep_time != null ? r.prep_time : 10;
         document.getElementById('cook_time').value = r.cook_time != null ? r.cook_time : 20;
         document.getElementById('instructions').value = r.instructions || '';
+        document.getElementById('notes').value = r.notes || '';
         setIngredients(r.ingredients || []);
         if (r.image) {
           document.getElementById('image_imported').value = r.image;

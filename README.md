@@ -8,13 +8,15 @@ installable on Android as a PWA. Python + Flask + SQLite, no external databases.
 - Browse recipes with **categories** (Meat-based, Chicken, Fish, Vegetarian, Vegan — add your own)
 - **Search** by name or ingredient; **sort** by A–Z, newest, quickest, or category; filter by category chip
 - **Add / edit / delete** recipes with per-ingredient quantity, unit, and optional flag
+- **Ingredient sections**: ingredients can sit under headings ("For the sauce", "Icing") — imported automatically from the source page when it has them, and editable with **+ Add section**
+- **Recipe notes**: a notes/tips block is imported from the source page and shown under **Notes**; editable on the recipe form
 - **Recipe photos**: upload a picture (from your phone's gallery or camera) when creating/editing a recipe; shown on the detail page and as a card thumbnail
 - **Add a recipe's ingredients to the shopping list** in one tap
 - **Shopping list**: tick items off, merge duplicates, add manual items, clear checked / all
 - **Supermarket layouts**: give each store its own aisle order, so the list groups items the way
   you actually walk that shop (per-device; edited on the **Supermarket** page)
 - **PWA**: Android Chrome → *Add to Home screen* gives a full-screen app that works offline once cached
-- **URL import**: paste a recipe link on the Add page to auto-fill title, ingredients, times, method, and photo (falls back to a generic dish image). Imperial measures are converted to metric (lb/oz → g/kg, pints/quarts/gallons → ml/l) automatically — but tablespoons, teaspoons and cups are kept exactly as written, because "2 tbsp" is more use in a shop than "30 ml".
+- **URL import**: paste a recipe link on the Add page to auto-fill title, ingredients (with their section headings), times, method, notes, and photo (falls back to a generic dish image). Imperial measures are converted to metric (lb/oz → g/kg, pints/quarts/gallons → ml/l) automatically — but tablespoons, teaspoons and cups are kept exactly as written, because "2 tbsp" is more use in a shop than "30 ml".
 - **Shared password**: set `RECIPES_PASSWORD` and every page/API requires sign-in (long-lived cookie per device)
 - **Print**: a 🖨 Print button on each recipe and on the shopping list produces a tidy light-themed page headed with the app logo and "Chefai"
 - Dark orange theme to match the desktop; responsive for phones

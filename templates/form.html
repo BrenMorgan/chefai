@@ -79,12 +79,20 @@
     <div class="field">
       <label>Ingredients</label>
       <div id="ing-editor"></div>
-      <button type="button" class="btn btn-ghost btn-sm" id="add-ing-row">+ Add ingredient</button>
+      <div class="ing-add-row">
+        <button type="button" class="btn btn-ghost btn-sm" id="add-ing-row">+ Add ingredient</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="add-ing-section">+ Add section</button>
+      </div>
     </div>
 
     <div class="field">
       <label for="instructions">Method</label>
       <textarea id="instructions" name="instructions" rows="8" placeholder="One step per line.">{{ recipe.instructions if recipe else '' }}</textarea>
+    </div>
+
+    <div class="field">
+      <label for="notes">Notes</label>
+      <textarea id="notes" name="notes" rows="4" placeholder="Anything worth remembering — one note per line.">{{ recipe.notes if recipe else '' }}</textarea>
     </div>
 
     <div class="form-actions">
