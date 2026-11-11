@@ -73,8 +73,42 @@ function applyShopTheme(theme) {
 function shopRound(v) {
   return Math.round(v * 100) / 100;
 }
+/* Cook-friendly amounts: 2, 1/2, 1 3/4, 2/3 — decimals only when unavoidable
+   (mirrors fmt_quantity() in app.py, so the list and the recipe page agree). */
+const SHOP_FRACTIONS = [[1, 8], [1, 4], [1, 3], [3, 8], [1, 2], [5, 8], [2, 3], [3, 4], [7, 8]];
+const FRACTION_TOLERANCE = 0.02;
+
+function fmtFraction(v) {
+  const n = shopRound(v);
+  if (!isFinite(n) || n <= 0) return String(n);
+  const whole = Math.floor(n);
+  const frac = n - whole;
+  if (frac < FRACTION_TOLERANCE) return String(whole);
+  if (frac > 1 - FRACTION_TOLERANCE) return String(whole + 1);
+  for (const [num, den] of SHOP_FRACTIONS) {
+    if (Math.abs(frac - num / den) <= FRACTION_TOLERANCE) {
+      return whole ? `${whole} ${num}/${den}` : `${num}/${den}`;
+    }
+  }
+  return String(n);
+}
 function fmtNumber(v) {
-  return String(shopRound(v));
+  return fmtFraction(v);
+}
+
+/* Read an amount back out of display text: "1 3/4", "3/4", "1.75", "2". */
+function parseQtyText(text) {
+  const t = String(text == null ? '' : text).trim().replace(',', '.');
+  let m = t.match(/^(-?\d+(?:\.\d+)?)\s+(\d+)\/(\d+)$/);
+  if (m) {
+    const sign = m[1].trim().startsWith('-') ? -1 : 1;
+    return sign * (Math.abs(parseFloat(m[1])) + parseInt(m[2], 10) / parseInt(m[3], 10));
+  }
+  m = t.match(/^(\d+)\/(\d+)$/);
+  if (m) return parseInt(m[1], 10) / parseInt(m[2], 10);
+  m = t.match(/^-?\d+(?:\.\d+)?$/);
+  if (m) return parseFloat(t);
+  return null;
 }
 function _bucketFlOz(f) {
   if (f >= 32) return { q: shopRound(f / 32), u: 'qt' };
@@ -1433,13 +1467,18 @@ if (addRecipeBtn) {
 
 /* Recipe detail: show ingredient amounts in the chosen measurement system. */
 if (loadSettings().units !== 'metric') {
+  const AMT_UNIT_RE = /(fl oz|ml|l|kg|g|oz|lb|pt|qt|cups?|tbsp|tsp)$/i;
   document.querySelectorAll('.ingredients .amt').forEach((s) => {
-    const m = (s.textContent || '').trim().match(/^(-?[\d.,]+)\s*(fl oz|l\b|lb|kg|ml|g|oz|pt|qt)?\s*$/i);
-    if (!m || !m[2]) return;
-    const q = parseFloat(String(m[1]).replace(',', '.'));
-    if (!isFinite(q)) return;
-    const c = shopConvertQty(q, m[2].toLowerCase());
-    if (!c.u || (c.u === m[2].toLowerCase() && c.q === q)) return;
+    const txt = (s.textContent || '').trim();
+    const um = txt.match(AMT_UNIT_RE);
+    if (!um) return;
+    const unit = um[1].toLowerCase();
+    let qtyText = txt.slice(0, um.index).trim();
+    if (qtyText.endsWith('-')) qtyText = qtyText.slice(0, -1).trim();   // "250 - 300 g" style
+    const q = parseQtyText(qtyText);
+    if (q == null || !isFinite(q)) return;
+    const c = shopConvertQty(q, unit);
+    if (!c.u || (c.u === unit && c.q === q)) return;
     s.textContent = `${fmtNumber(c.q)} ${c.u}`;
   });
 }

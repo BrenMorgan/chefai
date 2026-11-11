@@ -939,9 +939,14 @@ def test_import_payload_carries_sections_and_notes(client, monkeypatch):
     assert [i["unit"] for i in recipe["ingredients"]] == ["cup", "tbsp", "cup"]
 
 
-def test_qty_filter_hides_float_noise():
+def test_qty_filter_uses_kitchen_fractions():
     assert appmod.fmt_qty(2) == "2"
-    assert appmod.fmt_qty(0.5) == "0.5"
-    assert appmod.fmt_qty(2 / 3) == "0.67"
-    assert appmod.fmt_qty(1.25) == "1.25"
+    assert appmod.fmt_qty(0.5) == "1/2"
+    assert appmod.fmt_qty(2 / 3) == "2/3"
+    assert appmod.fmt_qty(1.75) == "1 3/4"
+    assert appmod.fmt_qty(1.5) == "1 1/2"
+    assert appmod.fmt_qty(0.25) == "1/4"
+    assert appmod.fmt_qty(3.125) == "3 1/8"
+    # not close enough to any common fraction: keep the decimal
+    assert appmod.fmt_qty(0.7) == "0.7"
     assert appmod.fmt_qty("") == ""

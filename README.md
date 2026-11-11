@@ -10,6 +10,7 @@ installable on Android as a PWA. Python + Flask + SQLite, no external databases.
 - **Add / edit / delete** recipes with per-ingredient quantity, unit, and optional flag
 - **Ingredient sections**: ingredients can sit under headings ("For the sauce", "Icing") — imported automatically from the source page when it has them, and editable with **+ Add section**
 - **Recipe notes**: a notes/tips block is imported from the source page and shown under **Notes**; editable on the recipe form
+- **Kitchen fractions**: amounts read as `1 3/4 cups`, `1/2 tsp`, `2/3 cup` rather than decimals, on both the recipe page and the shopping list
 - **Recipe photos**: upload a picture (from your phone's gallery or camera) when creating/editing a recipe; shown on the detail page and as a card thumbnail
 - **Add a recipe's ingredients to the shopping list** in one tap
 - **Shopping list**: tick items off, merge duplicates, add manual items, clear checked / all

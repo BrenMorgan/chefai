@@ -2697,21 +2697,43 @@ def no_cache(response):
     return response
 
 
-@app.template_filter("qty")
-def fmt_qty(value):
-    """Render a stored quantity without float noise: 2, 0.5, 0.67, 1.25."""
+_QUANTITY_FRACTIONS = (
+    (1, 8), (1, 4), (1, 3), (3, 8), (1, 2), (5, 8), (2, 3), (3, 4), (7, 8),
+)
+_FRACTION_TOLERANCE = 0.02
+
+
+def fmt_quantity(value):
+    """Cook-friendly amount: 2, 1/2, 1 3/4, 2/3 — decimals only when unavoidable."""
     try:
         v = float(value)
     except (TypeError, ValueError):
         return value
-    if v == int(v):
-        return "%d" % v
+    if not v or v < 0:
+        return value
+    whole = int(v)
+    frac = v - whole
+    if frac < _FRACTION_TOLERANCE:
+        return str(whole)
+    if frac > 1 - _FRACTION_TOLERANCE:
+        return str(whole + 1)
+    for num, den in _QUANTITY_FRACTIONS:
+        if abs(frac - num / den) <= _FRACTION_TOLERANCE:
+            if whole:
+                return f"{whole} {num}/{den}"
+            return f"{num}/{den}"
     return ("%.2f" % v).rstrip("0").rstrip(".")
+
+
+@app.template_filter("qty")
+def fmt_qty(value):
+    """Jinja filter: see fmt_quantity()."""
+    return fmt_quantity(value)
 
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.56", "categories": fetch_categories(),
+    return {"app_version": "1.13.57", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
