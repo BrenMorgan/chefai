@@ -2491,6 +2491,18 @@ def reset_password(token):
     return render_template("reset_password.html", valid=True, error=error)
 
 
+def _google_picture_url(profile):
+    """Return a safe HTTPS Google profile-picture URL, or ''."""
+    pic = str(profile.get("picture") or "").strip()
+    if not pic or len(pic) > 1000:
+        return ""
+    try:
+        parsed = urlparse(pic)
+    except ValueError:
+        return ""
+    return pic if parsed.scheme == "https" and parsed.netloc else ""
+
+
 def _google_exchange_and_profile(code, redirect_uri):
     """Swap OAuth code for an access token and fetch the Google profile."""
     if requests is None:
@@ -2564,6 +2576,7 @@ def google_callback():
         verified = verified.strip().lower() == "true"
     if not sub or not _validate_email(email) or verified is False:
         return redirect(url_for("login", google="failed"))
+    pic = _google_picture_url(profile)
     db = get_db()
     row = db.execute("SELECT * FROM users WHERE google_sub = ?", (sub,)).fetchone()
     uid = None
@@ -2571,6 +2584,11 @@ def google_callback():
         if not row["is_active"]:
             return redirect(url_for("login", google="disabled"))
         uid = row["id"]
+        # Keep the header avatar in step with the person's current Google
+        # profile photo each time they sign in.
+        if pic and pic != (row["avatar"] or ""):
+            db.execute("UPDATE users SET avatar = ? WHERE id = ?", (pic, uid))
+            db.commit()
     else:
         by_email = db.execute(
             "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email,)
@@ -2582,11 +2600,10 @@ def google_callback():
                 return redirect(url_for("login", google="disabled"))
             db.execute(
                 "UPDATE users SET google_sub = ?,"
-                " avatar = CASE WHEN avatar IS NULL OR avatar = '' THEN ? ELSE avatar END,"
+                " avatar = CASE WHEN ? <> '' THEN ? ELSE avatar END,"
                 " name = CASE WHEN name IS NULL OR name = '' THEN ? ELSE name END"
                 " WHERE id = ?",
-                (sub, profile.get("picture") or "", profile.get("name") or "",
-                 by_email["id"]),
+                (sub, pic, pic, profile.get("name") or "", by_email["id"]),
             )
             db.commit()
             uid = by_email["id"]
@@ -2595,8 +2612,7 @@ def google_callback():
             cur = db.execute(
                 "INSERT INTO users (email, name, password_hash, google_sub, avatar, role)"
                 " VALUES (?, ?, '', ?, ?, ?)",
-                (email, profile.get("name") or "", sub, profile.get("picture") or "",
-                 role),
+                (email, profile.get("name") or "", sub, pic, role),
             )
             db.commit()
             uid = cur.lastrowid
@@ -4359,7 +4375,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.17.1", "categories": fetch_categories(),
+    return {"app_version": "1.17.2", "categories": fetch_categories(),
             "donate_url": donate_link(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,

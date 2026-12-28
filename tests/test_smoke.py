@@ -1568,3 +1568,93 @@ def test_donate_link_setting_shows_on_landing_and_settings(client):
     client.post("/api/admin/settings", json={"donate_url": ""})
     html = anon.get("/").get_data(as_text=True)
     assert "Buy Ben a coffee" not in html
+
+
+def test_header_shows_google_avatar_instead_of_menu_bars(client):
+    import sqlite3
+
+    pic = "https://lh3.googleusercontent.com/a/test-avatar=s96-c"
+    cn = sqlite3.connect(appmod.DB_PATH)
+    cur = cn.execute(
+        "INSERT INTO users (email, name, password_hash, google_sub, avatar, role)"
+        " VALUES (?, ?, '', ?, ?, 'user')",
+        ("avatar-header@example.com", "Avatar Header", "sub-avatar-header", pic),
+    )
+    uid = cur.lastrowid
+    uv = cn.execute("SELECT token_version FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    cn.commit()
+    cn.close()
+    try:
+        with client.session_transaction() as sess:
+            sess["user_id"] = uid
+            sess["uv"] = uv
+        html = client.get("/").get_data(as_text=True)
+        assert 'class="btn topmenubtn has-avatar"' in html
+        assert 'class="topmenubtn-avatar"' in html
+        assert f'src="{pic}"' in html
+        assert 'referrerpolicy="no-referrer"' in html
+        assert "topmenubtn-glyph" in html  # kept as no-JS/load-failure fallback
+    finally:
+        cn = sqlite3.connect(appmod.DB_PATH)
+        cn.execute("DELETE FROM users WHERE id = ?", (uid,))
+        cn.commit()
+        cn.close()
+
+    # Shared-password / password-only sessions keep the three-bar menu button.
+    shared = appmod.app.test_client()
+    login(shared)
+    html = shared.get("/").get_data(as_text=True)
+    assert '<img class="topmenubtn-avatar"' not in html
+    assert 'class="btn topmenubtn"' in html
+    assert 'class="btn topmenubtn has-avatar"' not in html
+
+
+def test_google_login_refreshes_profile_picture(client, monkeypatch):
+    import sqlite3
+
+    email = "avatar-refresh@example.com"
+    old_pic = "https://lh3.googleusercontent.com/a/old=s96-c"
+    new_pic = "https://lh3.googleusercontent.com/a/new=s96-c"
+    cn = sqlite3.connect(appmod.DB_PATH)
+    cur = cn.execute(
+        "INSERT INTO users (email, name, password_hash, google_sub, avatar, role)"
+        " VALUES (?, ?, '', ?, ?, 'user')",
+        (email, "Avatar Refresh", "sub-avatar-refresh", old_pic),
+    )
+    uid = cur.lastrowid
+    cn.commit()
+    cn.close()
+    try:
+        monkeypatch.setattr(appmod, "google_configured", lambda: True)
+        monkeypatch.setattr(
+            appmod, "_google_exchange_and_profile",
+            lambda code, uri: {
+                "sub": "sub-avatar-refresh", "email": email,
+                "email_verified": True, "name": "Avatar Refresh",
+                "picture": new_pic,
+            },
+        )
+        with client.session_transaction() as sess:
+            sess["oauth_state"] = "state-123"
+        r = client.get("/auth/google/callback?state=state-123&code=abc")
+        assert r.status_code == 302
+
+        cn = sqlite3.connect(appmod.DB_PATH)
+        stored = cn.execute(
+            "SELECT avatar FROM users WHERE id = ?", (uid,)
+        ).fetchone()[0]
+        cn.close()
+        assert stored == new_pic
+
+        html = client.get("/").get_data(as_text=True)
+        assert "has-avatar" in html and f'src="{new_pic}"' in html
+
+        # Only clean HTTPS picture URLs are accepted from the profile payload.
+        assert appmod._google_picture_url({"picture": "javascript:alert(1)"}) == ""
+        assert appmod._google_picture_url({"picture": "http://example.com/x.png"}) == ""
+        assert appmod._google_picture_url({"picture": ""}) == ""
+    finally:
+        cn = sqlite3.connect(appmod.DB_PATH)
+        cn.execute("DELETE FROM users WHERE id = ?", (uid,))
+        cn.commit()
+        cn.close()

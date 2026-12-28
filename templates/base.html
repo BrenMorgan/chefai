@@ -47,7 +47,10 @@
 
   <header class="topbar">
     <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark">🛒</span><span>Chefai</span><span class="ver-badge">V {{ app_version }}</span></a>
-    <button class="btn topmenubtn" id="topmenu-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Menu">&#9776;</button>
+    <button class="btn topmenubtn{% if account and account.avatar %} has-avatar{% endif %}" id="topmenu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Menu" title="Menu">
+      <span class="topmenubtn-glyph" aria-hidden="true">&#9776;</span>
+      {% if account and account.avatar %}<img class="topmenubtn-avatar" src="{{ account.avatar }}" alt="" referrerpolicy="no-referrer" decoding="async">{% endif %}
+    </button>
     <div class="topmenu" id="topmenu" hidden>
       {% if request.endpoint != 'shopping' %}<a class="topmenu-add" href="{{ url_for('recipe_new') }}" data-link>+ Add</a>{% endif %}
       <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' }}" data-link>Recipes</a>
@@ -77,6 +80,15 @@
     (function () {
       const btn = document.getElementById('topmenu-btn');
       const menu = document.getElementById('topmenu');
+      if (btn) {
+        // If a Google profile photo fails to load, fall back to the bars.
+        const pic = btn.querySelector('.topmenubtn-avatar');
+        if (pic) {
+          const fail = () => { btn.classList.remove('has-avatar'); pic.remove(); };
+          if (pic.complete && pic.naturalWidth === 0) fail();
+          else pic.addEventListener('error', fail, { once: true });
+        }
+      }
       if (btn && menu) {
         btn.addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; });
         document.addEventListener('click', (e) => { if (!e.target.closest('#topmenu, #topmenu-btn')) menu.hidden = true; });
