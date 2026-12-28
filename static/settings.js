@@ -75,33 +75,6 @@
     });
   }
 
-  // Sharing controls: switch a recipe between public (shared) and private.
-  document.querySelectorAll('.share-seg').forEach((seg) => {
-    const recipeId = seg.dataset.recipe;
-    seg.querySelectorAll('.vis-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const visibility = btn.dataset.value;
-        const current = seg.querySelector('.vis-btn.on');
-        if (current && current.dataset.value === visibility) return;
-        seg.querySelectorAll('.vis-btn').forEach((b) => b.classList.remove('on'));
-        btn.classList.add('on');
-        try {
-          const res = await fetch(`/api/recipes/${recipeId}/visibility`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ visibility }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update sharing');
-          if (typeof toast === 'function') toast(visibility === 'public' ? 'Recipe shared to the global cookbook' : 'Recipe is now private');
-        } catch (err) {
-          if (current) { seg.querySelectorAll('.vis-btn').forEach((b) => b.classList.remove('on')); current.classList.add('on'); }
-          if (typeof toast === 'function') toast(String(err.message || err));
-        }
-      });
-    });
-  });
-
   const reportForm = document.getElementById('report-form');
   if (reportForm) {
     reportForm.addEventListener('submit', async (e) => {

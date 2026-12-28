@@ -3546,25 +3546,10 @@ def history():
 
 @app.route("/settings")
 def settings():
-    db = get_db()
-    user = current_user()
-    if user is not None:
-        owner_clause, owner_params = "owner_id = ?", (user["id"],)
-    elif legacy_session_active():
-        owner_clause, owner_params = "owner_id IS NULL", ()
-    else:
-        owner_clause, owner_params = "1=0", ()
-    my_recipes = [dict(r) for r in sort_recipes_by_name(db.execute(
-        "SELECT r.id, r.title, r.visibility, c.name AS category_name"
-        " FROM recipes r LEFT JOIN categories c ON c.id = r.category_id"
-        f" WHERE {owner_clause}",
-        owner_params,
-    ).fetchall())]
     return render_template(
         "settings.html",
         themes=SHOP_THEME_PRESETS,
         currencies=SHOP_CURRENCIES,
-        my_recipes=my_recipes,
         default_visibility=default_visibility_setting(),
         google_enabled=google_configured(),
     )
@@ -4290,7 +4275,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.15.6", "categories": fetch_categories(),
+    return {"app_version": "1.15.7", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

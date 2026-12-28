@@ -450,6 +450,8 @@ def test_settings_page(client):
     body = r.get_data(as_text=True)
     assert "swatch" in body and "data-setting" in body
     assert "settings.js" in body
+    assert 'id="default-vis"' in body
+    assert "share-seg" not in body and "share-row" not in body
 
 
 NODE_BIN = os.environ.get("NODE", "node")

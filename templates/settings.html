@@ -50,24 +50,7 @@
       {% else %}After adding a recipe, you'll be asked whether to share it or keep it private.{% endif %}
     </p>
   </div>
-  {% if my_recipes %}
-  <div class="share-list">
-    {% for r in my_recipes %}
-    <div class="share-row">
-      <div class="share-info">
-        <a href="{{ url_for('recipe_detail', recipe_id=r.id) }}" data-link>{{ r.title }}</a>
-        <small>{{ r.category_name or 'Uncategorised' }}</small>
-      </div>
-      <div class="seg share-seg" data-recipe="{{ r.id }}">
-        <button type="button" class="seg-btn vis-btn {{ 'on' if r.visibility == 'public' else '' }}" data-value="public">Public</button>
-        <button type="button" class="seg-btn vis-btn {{ 'on' if r.visibility != 'public' else '' }}" data-value="private">Private</button>
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="ing-hint">You haven't added any recipes yet. Recipes you add can be switched between public and private here or when editing them.</p>
-  {% endif %}
+  <p class="ing-hint">To change an individual recipe, use <strong>Share publicly</strong> / <strong>Make private</strong> on that recipe's page (or edit it).</p>
 </section>
 
 <section class="card">
