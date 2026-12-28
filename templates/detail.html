@@ -68,6 +68,8 @@
   {% endif %}
 
   <div class="detail-actions">
+    <button class="btn btn-ghost" type="button" id="add-to-plan"
+            data-recipe="{{ recipe.id }}">📅 Add to meal plan</button>
     <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>
     <a class="btn btn-ghost" href="{{ url_for('recipe_edit', recipe_id=recipe.id) }}" data-link>✎ Edit</a>
     <form method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}" id="delete-recipe-form">

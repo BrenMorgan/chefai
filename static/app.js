@@ -1465,6 +1465,25 @@ if (addRecipeBtn) {
   });
 }
 
+/* Recipe detail: add this recipe to the meal planner (linked to the recipe). */
+const addPlanBtn = document.getElementById('add-to-plan');
+if (addPlanBtn) {
+  addPlanBtn.addEventListener('click', () => {
+    if (addPlanBtn.disabled) return;
+    addPlanBtn.disabled = true;
+    post('/api/meals', { recipe_id: Number(addPlanBtn.dataset.recipe) })
+      .then((res) => {
+        if (!res || !res.ok) {
+          toast((res && res.error) || 'Could not add to meal plan');
+          return;
+        }
+        toast(res.already ? 'Already in your meal plan' : 'Added to your meal plan');
+      })
+      .catch(() => toast('Failed to add to meal plan. Is the server online?'))
+      .finally(() => { addPlanBtn.disabled = false; });
+  });
+}
+
 /* Recipe detail: show ingredient amounts in the chosen measurement system. */
 if (loadSettings().units !== 'metric') {
   const AMT_UNIT_RE = /(fl oz|ml|l|kg|g|oz|lb|pt|qt|cups?|tbsp|tsp)$/i;

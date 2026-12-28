@@ -2454,6 +2454,28 @@ def api_meals():
     db = get_db()
     if request.method == "POST":
         data = request.get_json(silent=True) or request.form
+        recipe_id = data.get("recipe_id")
+        if recipe_id not in (None, ""):
+            try:
+                recipe_id = int(recipe_id)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "Invalid recipe."}), 400
+            recipe = get_recipe(recipe_id)
+            if recipe is None:
+                return jsonify({"ok": False, "error": "Recipe not found"}), 404
+            existing = db.execute(
+                "SELECT id FROM meals WHERE recipe_id = ? ORDER BY id LIMIT 1",
+                (recipe_id,),
+            ).fetchone()
+            if existing is not None:
+                return jsonify({"ok": True, "meal": api_meal(existing["id"]),
+                                "already": True})
+            cur = db.execute(
+                "INSERT INTO meals (name, recipe_id) VALUES (?, ?)",
+                (recipe["title"], recipe_id),
+            )
+            db.commit()
+            return jsonify({"ok": True, "meal": api_meal(cur.lastrowid)})
         name = (data.get("name") or "").strip()
         if not name:
             return jsonify({"ok": False, "error": "Meal name is required."}), 400
@@ -2733,7 +2755,7 @@ def fmt_qty(value):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.57", "categories": fetch_categories(),
+    return {"app_version": "1.13.58", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 

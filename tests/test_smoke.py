@@ -821,6 +821,33 @@ def test_planner_add_blank_name(client):
     assert client.post("/api/meals", json={}).status_code == 400
 
 
+def test_recipe_detail_add_to_meal_plan(client):
+    login(client)
+    rid = int(_make_recipe(client, f"PlanBtn {__import__('uuid').uuid4().hex[:6]}",
+                           ["carrot"]))
+    title = appmod.get_recipe(rid)["title"]
+    page = client.get(f"/recipe/{rid}").get_data(as_text=True)
+    assert 'id="add-to-plan"' in page
+
+    r = client.post("/api/meals", json={"recipe_id": rid})
+    body = r.get_json()
+    assert body["ok"] is True
+    assert body["meal"]["recipe_id"] == rid
+    assert body["meal"]["name"] == title
+    assert "already" not in body
+
+    r2 = client.post("/api/meals", json={"recipe_id": rid})
+    body2 = r2.get_json()
+    assert body2["ok"] is True and body2["already"] is True
+    assert body2["meal"]["id"] == body["meal"]["id"]
+    meals = client.get("/api/meals").get_json()
+    assert len([m for m in meals if m["recipe_id"] == rid]) == 1
+
+    assert client.post("/api/meals", json={"recipe_id": 999999}).status_code == 404
+    assert client.post("/api/meals", json={"recipe_id": "abc"}).status_code == 400
+    assert client.delete(f"/api/meals/{body['meal']['id']}").get_json()["ok"] is True
+
+
 def test_add_recipe_to_shopping_adds_meal(client):
     rid = int(_make_recipe(client, f"ShopMeal {__import__('uuid').uuid4().hex[:6]}",
                            ["flour", "milk"]))
