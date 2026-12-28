@@ -1511,3 +1511,14 @@ body.az-active.az-wide .wrap { padding-right: 44px; }
 @media print {
   .az-index, .az-bubble { display: none !important; }
 }
+
+/* Post-save Ask me sharing popup */
+.ask-share-card { max-width: 400px; }
+.ask-share-actions { flex-wrap: wrap; }
+.ask-share-actions .btn { flex: 1 1 auto; justify-content: center; }
+@media (max-width: 520px) {
+  .ask-share-actions { flex-direction: column-reverse; }
+  .ask-share-actions .btn { width: 100%; }
+}
+.default-vis-sec { margin-top: 14px; }
+.default-vis-seg { flex-wrap: wrap; }

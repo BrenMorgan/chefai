@@ -551,6 +551,31 @@ def data_owner_id():
     return user["id"] if user else None
 
 
+_DEFAULT_VISIBILITY_CHOICES = ("private", "shared", "ask")
+
+
+def default_visibility_setting():
+    """Preference for newly added recipes: 'private', 'shared' or 'ask'.
+
+    Registered accounts store it on their user row (default private); the
+    legacy shared-household login stores it in app_settings (default shared),
+    matching the behaviour before this setting existed.
+    """
+    user = current_user()
+    if user is not None:
+        raw = user.get("default_visibility") or "private"
+        fallback = "private"
+    elif legacy_session_active():
+        raw = get_setting("legacy_default_visibility") or "shared"
+        fallback = "shared"
+    else:
+        return "private"
+    val = str(raw).strip().lower()
+    if val == "public":
+        val = "shared"
+    return val if val in _DEFAULT_VISIBILITY_CHOICES else fallback
+
+
 def account_payload(user):
     if not user:
         return None
@@ -766,6 +791,7 @@ def init_db():
             avatar TEXT DEFAULT '',
             role TEXT DEFAULT 'user',
             is_active INTEGER DEFAULT 1,
+            default_visibility TEXT DEFAULT 'private',
             token_version INTEGER DEFAULT 0,
             created_at TEXT DEFAULT (datetime('now')),
             last_login_at TEXT
@@ -907,6 +933,11 @@ def init_db():
     hcols = [r[1] for r in db.execute("PRAGMA table_info(shopping_history)").fetchall()]
     if "user_id" not in hcols:
         db.execute("ALTER TABLE shopping_history ADD COLUMN user_id INTEGER")
+    ucols = [r[1] for r in db.execute("PRAGMA table_info(users)").fetchall()]
+    if "default_visibility" not in ucols:
+        db.execute(
+            "ALTER TABLE users ADD COLUMN default_visibility TEXT DEFAULT 'private'"
+        )
 
     # Migration: add photo column to recipes on existing databases.
     rcols = [r[1] for r in db.execute("PRAGMA table_info(recipes)").fetchall()]
@@ -2149,7 +2180,9 @@ def upsert_recipe(recipe_id=None):
     if visibility_in in ("public", "private"):
         visibility = visibility_in
     elif recipe_id is None:
-        visibility = "private" if current_user() is not None else "public"
+        pref = default_visibility_setting()
+        # "ask" saves privately; the recipe page then shows a Share/Private popup.
+        visibility = "public" if pref == "shared" else "private"
     else:
         vis_row = db.execute(
             "SELECT visibility FROM recipes WHERE id = ?", (recipe_id,)
@@ -2738,6 +2771,9 @@ def recipe_detail(recipe_id):
     if recipe is None or not can_view_recipe(recipe):
         return render_template("404.html"), 404
     recipe["visibility"] = recipe.get("visibility") or "public"
+    ask_share = (request.args.get("ask_share") == "1"
+                 and recipe["visibility"] == "private"
+                 and can_edit_recipe(recipe))
     owner_name = ""
     if recipe.get("owner_id"):
         row = get_db().execute(
@@ -2747,7 +2783,7 @@ def recipe_detail(recipe_id):
             owner_name = row["name"] or row["email"].split("@")[0]
     return render_template(
         "detail.html", recipe=recipe, can_edit=can_edit_recipe(recipe),
-        owner_name=owner_name,
+        owner_name=owner_name, ask_share=ask_share,
     )
 
 
@@ -2757,10 +2793,16 @@ def recipe_new():
         recipe_id, err = upsert_recipe()
         if err:
             return render_template(
-                "form.html", recipe=None, categories=fetch_categories(), error=err
+                "form.html", recipe=None, categories=fetch_categories(), error=err,
+                default_visibility=default_visibility_setting(),
             ), 400
+        if default_visibility_setting() == "ask":
+            return redirect(url_for("recipe_detail", recipe_id=recipe_id, ask_share=1))
         return redirect(url_for("recipe_detail", recipe_id=recipe_id))
-    return render_template("form.html", recipe=None, categories=fetch_categories())
+    return render_template(
+        "form.html", recipe=None, categories=fetch_categories(),
+        default_visibility=default_visibility_setting(),
+    )
 
 
 @app.route("/recipe/<int:recipe_id>/edit", methods=["GET", "POST"])
@@ -2816,6 +2858,29 @@ def recipe_delete(recipe_id):
     if row.get("image"):
         remove_stored_image(row["image"])
     return redirect(url_for("index"))
+
+
+@app.route("/api/settings/default-visibility", methods=["POST"])
+def api_default_visibility():
+    data = request.get_json(silent=True) or request.form
+    val = str(data.get("value") or data.get("default_visibility") or "").strip().lower()
+    if val == "public":
+        val = "shared"
+    if val not in _DEFAULT_VISIBILITY_CHOICES:
+        return jsonify({"ok": False, "error": "Choose private, shared or ask."}), 400
+    user = current_user()
+    if user is not None:
+        db = get_db()
+        db.execute(
+            "UPDATE users SET default_visibility = ? WHERE id = ?", (val, user["id"])
+        )
+        db.commit()
+    elif legacy_session_active():
+        set_setting("legacy_default_visibility", val)
+        get_db().commit()
+    else:
+        return jsonify({"ok": False, "error": "Please sign in."}), 401
+    return jsonify({"ok": True, "default_visibility": val})
 
 
 @app.route("/api/recipes/<int:recipe_id>/visibility", methods=["POST"])
@@ -3500,6 +3565,7 @@ def settings():
         themes=SHOP_THEME_PRESETS,
         currencies=SHOP_CURRENCIES,
         my_recipes=my_recipes,
+        default_visibility=default_visibility_setting(),
         google_enabled=google_configured(),
     )
 
@@ -4224,7 +4290,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.15.5", "categories": fetch_categories(),
+    return {"app_version": "1.15.6", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

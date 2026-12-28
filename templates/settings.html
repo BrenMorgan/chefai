@@ -36,6 +36,20 @@
 <section class="card sharing-card">
   <h2 class="planner-title">🌍 Sharing &amp; privacy</h2>
   <p class="ing-hint">Public recipes appear in the shared cookbook for everyone. Private recipes are only visible to you{% if is_admin %} (and admins){% endif %}.</p>
+
+  <div class="settings-sec default-vis-sec">
+    <h3>When I add a recipe</h3>
+    <div class="seg default-vis-seg" id="default-vis" role="group" aria-label="Default sharing for new recipes">
+      <button type="button" class="seg-btn{{ ' on' if default_visibility == 'private' else '' }}" data-value="private">Private</button>
+      <button type="button" class="seg-btn{{ ' on' if default_visibility == 'shared' else '' }}" data-value="shared">Shared</button>
+      <button type="button" class="seg-btn{{ ' on' if default_visibility == 'ask' else '' }}" data-value="ask">Ask me</button>
+    </div>
+    <p class="ing-hint" id="default-vis-hint">
+      {% if default_visibility == 'private' %}New recipes are saved privately by default.
+      {% elif default_visibility == 'shared' %}New recipes are shared to the global cookbook by default.
+      {% else %}After adding a recipe, you'll be asked whether to share it or keep it private.{% endif %}
+    </p>
+  </div>
   {% if my_recipes %}
   <div class="share-list">
     {% for r in my_recipes %}

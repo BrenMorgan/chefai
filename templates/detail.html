@@ -99,6 +99,19 @@
   </div>
 </article>
 
+{% if ask_share %}
+<div class="modal" id="ask-share-modal" role="dialog" aria-modal="true" aria-labelledby="ask-share-title">
+  <div class="modal-card ask-share-card">
+    <div class="modal-title" id="ask-share-title">Recipe added — share it?</div>
+    <p class="modal-msg">Would you like to share <strong>{{ recipe.title }}</strong> to the global cookbook for everyone, or keep it private to you?</p>
+    <div class="modal-actions ask-share-actions">
+      <button class="btn btn-ghost" type="button" id="ask-keep-private">🔒 Keep private</button>
+      <button class="btn btn-primary" type="button" id="ask-share-public">🌍 Share publicly</button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <div id="toast-target"></div>
 {% endblock %}
 
@@ -128,6 +141,37 @@
           if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update sharing');
           location.reload();
         } catch (err) {
+          toast(String(err.message || err));
+        }
+      });
+    }
+    const askShare = document.getElementById('ask-share-modal');
+    if (askShare) {
+      const closeAsk = () => {
+        askShare.remove();
+        if (window.history && history.replaceState) {
+          history.replaceState(null, '', {{ url_for('recipe_detail', recipe_id=recipe.id)|tojson }});
+        }
+      };
+      const keepBtn = document.getElementById('ask-keep-private');
+      const shareBtn = document.getElementById('ask-share-public');
+      if (keepBtn) keepBtn.addEventListener('click', () => {
+        closeAsk();
+        toast('Recipe kept private');
+      });
+      if (shareBtn) shareBtn.addEventListener('click', async () => {
+        shareBtn.disabled = true;
+        try {
+          const res = await fetch(`/api/recipes/{{ recipe.id }}/visibility`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visibility: 'public' }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Could not share the recipe');
+          location.replace({{ url_for('recipe_detail', recipe_id=recipe.id)|tojson }});
+        } catch (err) {
+          shareBtn.disabled = false;
           toast(String(err.message || err));
         }
       });

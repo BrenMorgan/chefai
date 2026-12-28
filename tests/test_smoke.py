@@ -1390,3 +1390,76 @@ def test_recipe_name_sort_ignores_symbols_and_numbers(client):
     assert titles == [
         "1-Apple qzsort", "“Best” Cake qzsort", "🍕 Pizza qzsort", "2-Zebra qzsort",
     ], titles
+
+
+def test_default_visibility_setting_private_shared_and_ask(client):
+    _register(client, "vis-pref@example.com", name="Vis Pref")
+    assert client.get("/settings").status_code == 200
+    # Registered accounts default to private.
+    assert appmod.default_visibility_setting() == "private"
+
+    r = client.post("/api/settings/default-visibility", json={"value": "shared"})
+    assert r.status_code == 200 and r.get_json()["default_visibility"] == "shared"
+    rid = _new_recipe(client, "Shared By Default Stew", visibility="")
+    loc = client.get(f"/recipe/{rid}").request.path
+    assert appmod.get_recipe(rid)["visibility"] == "public"
+    assert 'id="ask-share-modal"' not in client.get(loc).get_data(as_text=True)
+
+    r = client.post("/api/settings/default-visibility", json={"value": "private"})
+    assert r.status_code == 200
+    rid = _new_recipe(client, "Private By Default Pie", visibility="")
+    assert appmod.get_recipe(rid)["visibility"] == "private"
+    page = client.get(f"/recipe/{rid}").get_data(as_text=True)
+    assert 'id="ask-share-modal"' not in page
+
+    # Ask mode saves privately, then redirects to the popup asking share/private.
+    r = client.post("/api/settings/default-visibility", json={"value": "ask"})
+    assert r.status_code == 200
+    data = {
+        "title": "Ask Me Curry",
+        "category": "Other",
+        "servings": "2",
+        "difficulty": "Easy",
+        "prep_time": "5",
+        "cook_time": "10",
+        "instructions": "Cook it.",
+        "notes": "",
+        "ingredient_name": ["salt"],
+        "ingredient_qty": ["1"],
+        "ingredient_unit": ["g"],
+        "ingredient_optional": [""],
+        "ingredient_section": [""],
+    }
+    resp = client.post("/recipe/new", data=data, content_type="multipart/form-data")
+    assert resp.status_code == 302
+    assert "ask_share=1" in resp.headers["Location"]
+    ask_rid = int(resp.headers["Location"].split("/recipe/")[1].split("?")[0])
+    assert appmod.get_recipe(ask_rid)["visibility"] == "private"
+    ask_page = client.get(f"/recipe/{ask_rid}?ask_share=1").get_data(as_text=True)
+    assert 'id="ask-share-modal"' in ask_page and "Share publicly" in ask_page
+    # Direct visit without the query no longer nags.
+    plain_page = client.get(f"/recipe/{ask_rid}").get_data(as_text=True)
+    assert 'id="ask-share-modal"' not in plain_page
+
+    r = client.post(f"/api/recipes/{ask_rid}/visibility", json={"visibility": "public"})
+    assert r.get_json()["ok"] is True
+    assert appmod.get_recipe(ask_rid)["visibility"] == "public"
+
+    # Bad value and signed-out calls are rejected.
+    assert client.post("/api/settings/default-visibility", json={"value": "bogus"}).status_code == 400
+    anon = appmod.app.test_client()
+    assert anon.post("/api/settings/default-visibility", json={"value": "shared"}).status_code == 401
+
+
+def test_legacy_shared_login_keeps_shared_default_and_ask_mode(client):
+    login(client)
+    assert appmod.default_visibility_setting() == "shared"
+    rid = _new_recipe(client, "Household Default Soup", visibility="")
+    assert appmod.get_recipe(rid)["visibility"] == "public"
+    assert client.post("/api/settings/default-visibility", json={"value": "ask"}).status_code == 200
+    assert appmod.default_visibility_setting() == "ask"
+    assert client.post("/api/settings/default-visibility", json={"value": "private"}).status_code == 200
+    rid = _new_recipe(client, "Household Private Soup", visibility="")
+    assert appmod.get_recipe(rid)["visibility"] == "private"
+    # Restore shared for any later tests using the legacy login.
+    assert client.post("/api/settings/default-visibility", json={"value": "shared"}).status_code == 200

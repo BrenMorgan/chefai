@@ -33,6 +33,48 @@
     });
   });
 
+  // Default sharing for newly added recipes (stored per account on the server).
+  const visSeg = document.getElementById('default-vis');
+  if (visSeg) {
+    const visHint = document.getElementById('default-vis-hint');
+    const hints = {
+      private: 'New recipes are saved privately by default.',
+      shared: 'New recipes are shared to the global cookbook by default.',
+      ask: "After adding a recipe, you'll be asked whether to share it or keep it private.",
+    };
+    visSeg.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const value = btn.dataset.value;
+        const current = visSeg.querySelector('.seg-btn.on');
+        if (current && current.dataset.value === value) return;
+        visSeg.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('on'));
+        btn.classList.add('on');
+        if (visHint) visHint.textContent = hints[value];
+        try {
+          const res = await fetch('/api/settings/default-visibility', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save your choice');
+          if (typeof toast === 'function') {
+            toast(value === 'private' ? 'New recipes will be private'
+              : value === 'shared' ? 'New recipes will be shared'
+              : 'You’ll be asked when adding a recipe');
+          }
+        } catch (err) {
+          if (current) {
+            visSeg.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('on'));
+            current.classList.add('on');
+            if (visHint) visHint.textContent = hints[current.dataset.value];
+          }
+          if (typeof toast === 'function') toast(String(err.message || err));
+        }
+      });
+    });
+  }
+
   // Sharing controls: switch a recipe between public (shared) and private.
   document.querySelectorAll('.share-seg').forEach((seg) => {
     const recipeId = seg.dataset.recipe;
