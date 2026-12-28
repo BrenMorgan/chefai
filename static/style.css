@@ -1483,9 +1483,11 @@ html.help-open, html.help-open body { overflow: hidden; }
 .az-index.dragging .az-letter { cursor: grabbing; }
 .az-bubble {
   position: fixed; z-index: 220;
-  width: 54px; height: 54px; border-radius: 16px;
+  min-width: 54px; width: max-content; max-width: 160px; height: 54px; padding: 0 12px;
+  border-radius: 16px;
   display: grid; place-items: center;
   font-size: 1.55rem; font-weight: 800; line-height: 1;
+  white-space: nowrap;
   color: var(--accent);
   background: var(--card);
   border: 1px solid var(--accent-border);
@@ -1494,12 +1496,17 @@ html.help-open, html.help-open body { overflow: hidden; }
   opacity: 0; transform: scale(.86);
   transition: opacity .12s ease, transform .12s ease;
 }
+.az-bubble.small { font-size: 1.05rem; }
 .az-bubble.show { opacity: 1; transform: scale(1); }
+.az-index.wide .az-letter { min-width: 30px; font-size: .58rem; padding: 2px 5px; }
 body.az-active .wrap { padding-right: 28px; }
+body.az-active.az-wide .wrap { padding-right: 44px; }
 @media (min-width: 1000px) {
   .az-index { right: 10px; }
   .az-letter { font-size: .66rem; padding: 2px 5px; min-width: 20px; min-height: 15px; }
+  .az-index.wide .az-letter { min-width: 38px; font-size: .66rem; padding: 2px 6px; }
   body.az-active .wrap { padding-right: 46px; }
+  body.az-active.az-wide .wrap { padding-right: 60px; }
 }
 @media print {
   .az-index, .az-bubble { display: none !important; }

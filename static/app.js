@@ -619,9 +619,11 @@ if (document.getElementById('recipes')) {
   }
 
   const AZ_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   let azEl = null, azBubble = null, azBubbleTimer = null, azDragId = null;
   let azTargets = new Map();
-  let azCurLetter = '';
+  let azCurKey = '';
 
   function recipeLetter(title) {
     // Mirror the server's recipe_sort_key: fold accents, then take the first a-z.
@@ -630,8 +632,14 @@ if (document.getElementById('recipes')) {
     return m ? m[0].toUpperCase() : '#';
   }
 
-  function scrollToAz(letter, smooth) {
-    const target = azTargets.get(letter);
+  function recipeTimeParts(r) {
+    const m = String(r.created_at || '').match(/^(\d{4})-(\d{2})/);
+    if (!m) return { year: '', month: 0 };
+    return { year: m[1], month: parseInt(m[2], 10) };
+  }
+
+  function scrollToAz(key, smooth) {
+    const target = azTargets.get(key);
     if (!target) return false;
     const bar = document.querySelector('.topbar');
     const offset = (bar ? bar.getBoundingClientRect().height : 0) + 10;
@@ -640,18 +648,19 @@ if (document.getElementById('recipes')) {
     return true;
   }
 
-  function showAzBubble(letter, x, y) {
+  function showAzBubble(text, x, y) {
     if (!azBubble) {
       azBubble = el('div', 'az-bubble');
       azBubble.setAttribute('aria-hidden', 'true');
       document.body.appendChild(azBubble);
     }
     clearTimeout(azBubbleTimer);
-    azBubble.textContent = letter;
-    const size = 54;
-    // Float the enlarged letter just above the finger (left of the sidebar).
-    const left = Math.max(8, Math.min(x - 68, window.innerWidth - size - 8));
-    const top = Math.max(8, y - size - 46);
+    azBubble.textContent = text;
+    azBubble.classList.toggle('small', String(text).length > 2);
+    const w = azBubble.offsetWidth || 54;
+    // Float the enlarged label just above the finger (left of the sidebar).
+    const left = Math.max(8, Math.min(x - w - 14, window.innerWidth - w - 8));
+    const top = Math.max(8, y - 54 - 46);
     azBubble.style.left = left + 'px';
     azBubble.style.top = top + 'px';
     azBubble.classList.add('show');
@@ -664,12 +673,12 @@ if (document.getElementById('recipes')) {
     }, 350);
   }
 
-  function setAzActive(letter) {
-    if (azCurLetter === letter) return;
-    azCurLetter = letter;
+  function setAzActive(key) {
+    if (azCurKey === key) return;
+    azCurKey = key;
     if (azEl) {
       azEl.querySelectorAll('.az-letter').forEach((b) => {
-        b.classList.toggle('on', b.dataset.letter === letter);
+        b.classList.toggle('on', b.dataset.key === key);
       });
     }
   }
@@ -677,47 +686,25 @@ if (document.getElementById('recipes')) {
   function ensureAzIndex() {
     if (azEl) return azEl;
     azEl = el('nav', 'az-index');
-    azEl.setAttribute('aria-label', 'Jump to letter A to Z');
-    const mk = (letter) => {
-      const b = el('button', 'az-letter' + (letter === '#' ? ' az-hash' : ''), letter);
-      b.type = 'button';
-      b.dataset.letter = letter;
-      b.setAttribute('aria-label', letter === '#' ? 'Jump to other recipes' : 'Jump to ' + letter);
-      b.addEventListener('click', (e) => {
-        if (e.detail === 0) {  // keyboard activation (pointer taps handled on pointerdown)
-          setAzActive(letter);
-          scrollToAz(letter, true);
-          showAzBubbleAtButton(b, letter);
-        }
-      });
-      return b;
-    };
-    AZ_LETTERS.forEach((letter) => azEl.appendChild(mk(letter)));
-    const hashBtn = mk('#');
-    hashBtn.hidden = true;
-    azEl.appendChild(hashBtn);
+    azEl.setAttribute('aria-label', 'Jump through the recipe list');
     document.body.appendChild(azEl);
 
-    function showAzBubbleAtButton(btn, letter) {
-      const r = btn.getBoundingClientRect();
-      showAzBubble(letter, r.left, r.top + r.height / 2);
-      hideAzBubbleLater();
-    }
-
-    function letterAt(y) {
+    function buttonAt(y) {
       const btns = Array.from(azEl.querySelectorAll('.az-letter')).filter((b) => !b.hidden);
+      if (!btns.length) return null;
       for (const b of btns) {
-        if (y <= b.getBoundingClientRect().bottom) return b.dataset.letter;
+        if (y <= b.getBoundingClientRect().bottom) return b;
       }
-      return btns.length ? btns[btns.length - 1].dataset.letter : null;
+      return btns[btns.length - 1];
     }
 
     function scrub(e) {
-      const letter = letterAt(e.clientY);
-      if (!letter) return;
-      setAzActive(letter);
-      showAzBubble(letter, e.clientX, e.clientY);
-      if (azTargets.has(letter)) scrollToAz(letter, false);
+      const btn = buttonAt(e.clientY);
+      if (!btn) return;
+      const key = btn.dataset.key;
+      setAzActive(key);
+      showAzBubble(btn.dataset.bubble || btn.textContent, e.clientX, e.clientY);
+      if (azTargets.has(key)) scrollToAz(key, false);
     }
 
     azEl.addEventListener('pointerdown', (e) => {
@@ -745,29 +732,49 @@ if (document.getElementById('recipes')) {
     return azEl;
   }
 
-  function renderAzIndex(targets) {
-    const hasRows = targets && targets.size > 0;
-    if (!hasRows) {
+  function renderAzIndex(items) {
+    if (!items || !items.length) {
       if (azEl) azEl.hidden = true;
       if (azBubble) azBubble.classList.remove('show');
       azTargets = new Map();
-      azCurLetter = '';
-      document.body.classList.remove('az-active');
+      azCurKey = '';
+      document.body.classList.remove('az-active', 'az-wide');
       return;
     }
     ensureAzIndex();
-    azTargets = targets;
-    azEl.hidden = false;
-    document.body.classList.add('az-active');
-    azEl.querySelectorAll('.az-letter').forEach((b) => {
-      const letter = b.dataset.letter;
-      const has = targets.has(letter);
-      b.hidden = letter === '#' && !has;
+    azEl.innerHTML = '';
+    azTargets = new Map();
+    if (!items.some((it) => it.key === azCurKey)) azCurKey = '';
+    let wide = false;
+    items.forEach((item) => {
+      if (item.target) azTargets.set(item.key, item.target);
+      const label = String(item.label || '');
+      if (label.length > 1) wide = true;
+      const b = el('button', 'az-letter', label);
+      b.type = 'button';
+      b.dataset.key = item.key;
+      b.dataset.bubble = item.bubble || label;
+      const has = !!item.target;
       b.classList.toggle('has', has);
       b.classList.toggle('off', !has);
-      b.classList.toggle('on', has && letter === azCurLetter);
+      if (item.key === azCurKey) b.classList.add('on');
+      b.setAttribute('aria-label', has ? `Jump to ${item.bubble || label}` : `${label} — no recipes`);
       b.setAttribute('aria-disabled', has ? 'false' : 'true');
+      b.addEventListener('click', (e) => {
+        if (e.detail !== 0) return;  // keyboard only; pointer handled on pointerdown
+        if (!has) return;
+        setAzActive(item.key);
+        scrollToAz(item.key, true);
+        const r = b.getBoundingClientRect();
+        showAzBubble(b.dataset.bubble || label, r.left, r.top + r.height / 2);
+        hideAzBubbleLater();
+      });
+      azEl.appendChild(b);
     });
+    azEl.classList.toggle('wide', wide);
+    azEl.hidden = false;
+    document.body.classList.add('az-active');
+    document.body.classList.toggle('az-wide', wide);
   }
 
   function load() {
@@ -790,21 +797,58 @@ if (document.getElementById('recipes')) {
           return;
         }
         const frag = document.createDocumentFragment();
-        const letterTargets = new Map();
+        const indexItems = [];
+        const indexSeen = new Set();
         if (state.sort === 'category') {
           frag.appendChild(catGroup(rows));
         } else {
+          const timeSort = state.sort === 'newest' || state.sort === 'oldest';
+          let multiYear = false;
+          if (timeSort) {
+            const years = new Set();
+            rows.forEach((r) => {
+              const p = recipeTimeParts(r);
+              if (p.year) years.add(p.year);
+            });
+            multiYear = years.size > 1;
+          }
+          const letterTargets = new Map();
           rows.forEach((r) => {
             const c = card(r);
             if (state.sort === 'name') {
               const L = recipeLetter(r.title);
               if (!letterTargets.has(L)) letterTargets.set(L, c);
+            } else if (timeSort) {
+              const p = recipeTimeParts(r);
+              let key, label, bubble;
+              if (!p.year || !(p.month >= 1 && p.month <= 12)) {
+                key = 'unknown'; label = '—'; bubble = 'Date unknown';
+              } else if (multiYear) {
+                key = p.year; label = p.year; bubble = p.year;
+              } else {
+                key = p.year + '-' + String(p.month).padStart(2, '0');
+                label = MONTH_SHORT[p.month - 1];
+                bubble = label + ' ' + p.year;
+              }
+              if (!indexSeen.has(key)) {
+                indexSeen.add(key);
+                indexItems.push({ key, label, bubble, target: c });
+              }
             }
             frag.appendChild(c);
           });
+          if (state.sort === 'name') {
+            AZ_LETTERS.forEach((L) => indexItems.push({
+              key: L, label: L, bubble: L, target: letterTargets.get(L) || null,
+            }));
+            if (letterTargets.has('#')) {
+              indexItems.push({ key: '#', label: '#', bubble: '#', target: letterTargets.get('#') });
+            }
+          }
         }
         cardsEl.appendChild(frag);
-        renderAzIndex(state.sort === 'name' ? letterTargets : null);
+        const showIndex = state.sort === 'name' || indexItems.length > 1;
+        renderAzIndex(showIndex ? indexItems : null);
       })
       .catch(() => {
         renderAzIndex(null);
