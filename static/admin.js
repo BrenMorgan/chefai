@@ -145,12 +145,15 @@
     set('s-smtp_port', s.smtp_port);
     set('s-smtp_user', s.smtp_user);
     set('s-smtp_from', s.smtp_from);
+    set('s-help_api_base', s.help_api_base);
+    set('s-help_model', s.help_model);
     const reg = document.getElementById('s-allow_registration');
     if (reg) reg.value = s.allow_registration ? '1' : '0';
     const state = (id, on) => { const el = document.getElementById(id); if (el) el.textContent = on ? '(saved)' : '(not set)'; };
     state('s-google_secret_state', s.google_client_secret_set);
     state('s-resend_state', s.resend_api_key_set);
     state('s-smtp_state', s.smtp_password_set);
+    state('s-help_api_state', s.help_api_key_set);
   }
 
   document.addEventListener('click', async (e) => {
@@ -224,10 +227,13 @@
         smtp_port: val('s-smtp_port'),
         smtp_user: val('s-smtp_user'),
         smtp_password: val('s-smtp_password'),
+        help_api_key: val('s-help_api_key'),
+        help_api_base: val('s-help_api_base'),
+        help_model: val('s-help_model'),
       };
       try {
         await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) });
-        ['s-google_client_secret', 's-resend_api_key', 's-smtp_password'].forEach((id) => {
+        ['s-google_client_secret', 's-resend_api_key', 's-smtp_password', 's-help_api_key'].forEach((id) => {
           const el = document.getElementById(id); if (el) el.value = '';
         });
         flash('Settings saved.');

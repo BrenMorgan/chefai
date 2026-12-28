@@ -80,6 +80,16 @@
       <label class="field"><span>SMTP password <small id="s-smtp_state"></small></span>
         <input id="s-smtp_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
     </div>
+    <h3>Help assistant (optional AI)</h3>
+    <p class="ing-hint">The Help &amp; how-to sheet always works from a built-in guide. Add an OpenAI-compatible API key to let it answer questions in natural language. It only receives the question, the current page name and the app guide — never recipes, lists or account data.</p>
+    <div class="grid2">
+      <label class="field"><span>API key <small id="s-help_api_state"></small></span>
+        <input id="s-help_api_key" type="password" autocomplete="new-password" placeholder="Leave blank for built-in guide only"></label>
+      <label class="field"><span>API base URL</span>
+        <input id="s-help_api_base" type="url" autocomplete="off" placeholder="https://api.openai.com/v1"></label>
+      <label class="field"><span>Model</span>
+        <input id="s-help_model" type="text" autocomplete="off" placeholder="gpt-4o-mini"></label>
+    </div>
     <div class="form-actions">
       <button class="btn btn-primary" type="submit">Save settings</button>
     </div>

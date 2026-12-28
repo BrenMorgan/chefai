@@ -18,6 +18,10 @@ from flask import (Flask, abort, g, jsonify, redirect, render_template, request,
                    send_from_directory, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from help_content import (
+    HELP_TOPICS, guide_context_text, help_suggestions, page_label, search_help,
+)
+
 try:
     from PIL import Image as PILImage, ImageDraw as PILImageDraw, ImageOps
 except ImportError:  # Pillow optional; uploads keep original bytes instead
@@ -83,6 +87,9 @@ _SETTING_ENV = {
     "smtp_from": "RECIPES_SMTP_FROM",
     "resend_api_key": "RESEND_API_KEY",
     "allow_registration": "RECIPES_ALLOW_REGISTRATION",
+    "help_api_key": "RECIPES_HELP_API_KEY",
+    "help_api_base": "RECIPES_HELP_API_BASE",
+    "help_model": "RECIPES_HELP_MODEL",
 }
 _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -2215,7 +2222,8 @@ def _require_login():
     path = request.path
     if (path.startswith("/static/") or path.startswith("/uploads/")
             or path.startswith("/reset-password/")
-            or path.startswith("/auth/google")):
+            or path.startswith("/auth/google")
+            or path in ("/api/help", "/api/help/ask")):
         return None
     if path in _PUBLIC_PATHS:
         return None
@@ -3833,6 +3841,110 @@ def service_worker():
     )
 
 
+def _help_ai_answer(question, page_path):
+    """Optional OpenAI-compatible help assistant. Returns text or None.
+
+    Sends ONLY the user's question, the current page label and the curated
+    app-use guide — never recipes, shopping items, email or account details.
+    """
+    key = get_setting("help_api_key")
+    if not key or requests is None:
+        return None
+    base = (get_setting("help_api_base") or "https://api.openai.com/v1").rstrip("/")
+    model = get_setting("help_model") or "gpt-4o-mini"
+    system = (
+        "You are Chefai's in-app help assistant. You ONLY explain how to use "
+        "Chefai's screens and features, using the help guide below.\n"
+        "- Do not answer unrelated requests, cooking questions, nutrition or "
+        "general knowledge. If asked anything outside app help, reply only: "
+        "\"I can only help with how to use Chefai.\"\n"
+        "- You cannot see, read or change the user's recipes, shopping list, "
+        "meal plan, history, account or any personal data; never claim you can.\n"
+        "- Never ask for passwords or personal information.\n"
+        "- Keep answers short, friendly and practical; use short bullets when "
+        "listing steps.\n\n"
+        "APP HELP GUIDE:\n" + guide_context_text()
+    )
+    user_msg = f"Current page: {page_label(page_path)}\nQuestion: {question}"
+    try:
+        resp = requests.post(
+            f"{base}/chat/completions",
+            headers={"Authorization": f"Bearer {key}",
+                     "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_msg},
+                ],
+                "max_tokens": 350,
+                "temperature": 0.2,
+            },
+            timeout=20,
+        )
+        resp.raise_for_status()
+        data = resp.json() or {}
+        content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        content = str(content).strip()
+        if content:
+            return content[:4000]
+        app.logger.warning("Help assistant returned an empty response")
+    except Exception as exc:
+        app.logger.warning("Help assistant request failed: %s", exc)
+    return None
+
+
+@app.route("/api/help")
+def api_help():
+    page = str(request.args.get("page") or "/")[:200]
+    return jsonify({
+        "ok": True,
+        "suggestions": help_suggestions(page),
+        "topics": [t["title"] for t in HELP_TOPICS],
+        "ai_enabled": bool(get_setting("help_api_key")),
+    })
+
+
+@app.route("/api/help/ask", methods=["POST"])
+def api_help_ask():
+    data = request.get_json(silent=True) or request.form
+    question = str(data.get("question") or "").strip()[:600]
+    page = str(data.get("page") or "/")[:200]
+    if not question:
+        return jsonify({"ok": False, "error": "Type a question about using Chefai."}), 400
+
+    # Gentle per-session limit so an optional AI key can't be hammered.
+    now = int(time.time())
+    calls = [t for t in (session.get("help_calls") or [])
+             if isinstance(t, (int, float)) and now - t < 300]
+    if len(calls) >= 30:
+        return jsonify({"ok": False,
+                        "error": "That's a lot of questions — take a quick break and try again in a few minutes."}), 429
+    calls.append(now)
+    session["help_calls"] = calls
+
+    ai_answer = None
+    try:
+        ai_answer = _help_ai_answer(question, page)
+    except Exception as exc:
+        app.logger.warning("Help assistant error: %s", exc)
+    if ai_answer:
+        return jsonify({"ok": True, "answer": ai_answer, "source": "ai"})
+
+    topic, score = search_help(question, page)
+    if topic is not None and score >= 2:
+        return jsonify({"ok": True, "answer": topic["body"], "source": "guide",
+                        "topic": topic["title"]})
+    titles = "\n".join(f"• {t['title']}" for t in HELP_TOPICS)
+    return jsonify({
+        "ok": True,
+        "source": "guide",
+        "answer": ("I can only help with how to use Chefai. Try asking something "
+                   "like “How do I add a recipe?” or “How does the meal planner "
+                   "work?”.\n\nTopics I can explain:\n" + titles),
+    })
+
+
 def _admin_api_guard():
     if not is_admin():
         return jsonify({"ok": False, "error": "Admin access required."}), 403
@@ -3900,11 +4012,15 @@ def api_admin_overview():
         "smtp_from": get_setting("smtp_from"),
         "resend_api_key_set": bool(get_setting("resend_api_key")),
         "allow_registration": registration_enabled(),
+        "help_api_key_set": bool(get_setting("help_api_key")),
+        "help_api_base": get_setting("help_api_base"),
+        "help_model": get_setting("help_model"),
     }
     return jsonify({"stats": stats, "users": users, "recent_recipes": recent,
                     "reports": reports, "settings": settings,
                     "google_enabled": google_configured(),
-                    "mail_configured": mail_configured()})
+                    "mail_configured": mail_configured(),
+                    "help_ai_enabled": bool(get_setting("help_api_key"))})
 
 
 @app.route("/api/admin/settings", methods=["POST"])
@@ -3915,12 +4031,14 @@ def api_admin_settings():
     data = request.get_json(silent=True) or request.form
     keys = ("public_url", "google_client_id", "google_client_secret",
             "smtp_host", "smtp_port", "smtp_user", "smtp_password",
-            "smtp_from", "resend_api_key")
+            "smtp_from", "resend_api_key", "help_api_key", "help_api_base",
+            "help_model")
     for key in keys:
         if key not in data:
             continue
         val = str(data.get(key) or "").strip()
-        if key in ("google_client_secret", "smtp_password", "resend_api_key") and val == "":
+        if key in ("google_client_secret", "smtp_password", "resend_api_key",
+                   "help_api_key") and val == "":
             # Blank secret means leave unchanged; a clear flag removes it.
             if data.get(f"clear_{key}"):
                 set_setting(key, "")
@@ -3932,7 +4050,8 @@ def api_admin_settings():
         set_setting("allow_registration", "1" if on else "0")
     get_db().commit()
     return jsonify({"ok": True, "google_enabled": google_configured(),
-                    "mail_configured": mail_configured()})
+                    "mail_configured": mail_configured(),
+                    "help_ai_enabled": bool(get_setting("help_api_key"))})
 
 
 @app.route("/api/admin/users/<int:user_id>/action", methods=["POST"])
@@ -4076,7 +4195,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.14.1", "categories": fetch_categories(),
+    return {"app_version": "1.15.0", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

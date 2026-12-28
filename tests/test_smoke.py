@@ -1313,3 +1313,64 @@ def test_public_landing_shows_public_recipes_only(client):
     html = anon.get("/").get_data(as_text=True)
     assert "Frank Public Stew" in html
     assert "Frank Private Pie" not in html
+
+
+def test_help_api_builtin_guide(client):
+    r = client.get("/api/help?page=/shopping")
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["ok"] is True
+    assert d["ai_enabled"] is False
+    assert any("shopping" in s.lower() for s in d["suggestions"])
+
+    r = client.post("/api/help/ask", json={"question": "How do I add a recipe?", "page": "/"})
+    d = r.get_json()
+    assert d["ok"] is True and d["source"] == "guide"
+    assert "recipe" in d["answer"].lower()
+
+    r = client.post("/api/help/ask", json={"question": "What is the capital of France?"})
+    d = r.get_json()
+    assert "only help with how to use Chefai" in d["answer"]
+
+    # Signed-out visitors can still use help, but no personal data is exposed.
+    anon = appmod.app.test_client()
+    assert anon.post("/api/help/ask", json={"question": "How does the meal planner work?"}).status_code == 200
+
+
+def test_help_ai_receives_only_guide_and_question(client, monkeypatch):
+    _register(client, "helpy@example.com", name="Helpy")
+    _new_recipe(client, "Secret AI Soup")
+    admin = appmod.app.test_client()
+    login(admin)
+    r = admin.post("/api/admin/settings", json={
+        "help_api_key": "test-key",
+        "help_api_base": "https://example.test/v1",
+        "help_model": "test-model",
+    })
+    assert r.get_json()["help_ai_enabled"] is True
+
+    captured = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Open the ☰ menu."}}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured.update({"url": url, "headers": headers, "json": json})
+        return FakeResp()
+
+    monkeypatch.setattr(appmod.requests, "post", fake_post)
+
+    r = client.post("/api/help/ask", json={"question": "Where is the menu?", "page": "/shopping"})
+    d = r.get_json()
+    assert d["ok"] is True and d["source"] == "ai"
+    assert d["answer"] == "Open the ☰ menu."
+    sent = str(captured["json"])
+    assert "Secret AI Soup" not in sent
+    assert "helpy@example.com" not in sent
+    assert "APP HELP GUIDE" in captured["json"]["messages"][0]["content"]
+    assert captured["url"] == "https://example.test/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer test-key"

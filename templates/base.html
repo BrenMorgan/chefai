@@ -70,6 +70,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script>window.INIT_CATEGORIES = {{ categories | tojson }};</script>
   <script src="{{ url_for('static', filename='app.js') }}?v={{ app_version }}"></script>
+  <script src="{{ url_for('static', filename='help.js') }}?v={{ app_version }}"></script>
   {% block scripts %}{% endblock %}
   <script>
     (function () {
