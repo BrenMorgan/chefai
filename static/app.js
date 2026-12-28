@@ -803,6 +803,7 @@ if (document.getElementById('recipes')) {
           frag.appendChild(catGroup(rows));
         } else {
           const timeSort = state.sort === 'newest' || state.sort === 'oldest';
+          const letterSort = state.sort === 'name' || state.sort === 'time';
           let multiYear = false;
           if (timeSort) {
             const years = new Set();
@@ -815,7 +816,7 @@ if (document.getElementById('recipes')) {
           const letterTargets = new Map();
           rows.forEach((r) => {
             const c = card(r);
-            if (state.sort === 'name') {
+            if (letterSort) {
               const L = recipeLetter(r.title);
               if (!letterTargets.has(L)) letterTargets.set(L, c);
             } else if (timeSort) {
@@ -837,7 +838,7 @@ if (document.getElementById('recipes')) {
             }
             frag.appendChild(c);
           });
-          if (state.sort === 'name') {
+          if (letterSort) {
             AZ_LETTERS.forEach((L) => indexItems.push({
               key: L, label: L, bubble: L, target: letterTargets.get(L) || null,
             }));
@@ -847,7 +848,7 @@ if (document.getElementById('recipes')) {
           }
         }
         cardsEl.appendChild(frag);
-        const showIndex = state.sort === 'name' || indexItems.length > 1;
+        const showIndex = state.sort === 'name' || state.sort === 'time' || indexItems.length > 1;
         renderAzIndex(showIndex ? indexItems : null);
       })
       .catch(() => {
