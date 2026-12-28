@@ -9,8 +9,14 @@
 
 <article class="detail card">
   <div class="detail-head">
-    <small class="chip chip-tag">{{ recipe.category_emoji }} {{ recipe.category_name }}</small>
+    <div class="detail-chips">
+      <small class="chip chip-tag">{{ recipe.category_emoji }} {{ recipe.category_name }}</small>
+      <small class="chip vis-chip {{ 'vis-private' if recipe.visibility == 'private' else 'vis-public' }}">
+        {{ '🔒 Private' if recipe.visibility == 'private' else '🌍 Public' }}
+      </small>
+    </div>
     <h1>{{ recipe.title }}</h1>
+    {% if owner_name %}<p class="detail-owner">Added by {{ owner_name }}</p>{% endif %}
     <div class="detail-meta">
       <span>🐔 <strong>{{ recipe.servings }}</strong> servings</span>
       <span>⏱ <strong>{{ recipe.prep_time + recipe.cook_time }}</strong> min</span>
@@ -71,10 +77,25 @@
     <button class="btn btn-ghost" type="button" id="add-to-plan"
             data-recipe="{{ recipe.id }}">📅 Add to meal plan</button>
     <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>
+    {% if can_edit %}
+    <button class="btn btn-ghost" type="button" id="visibility-toggle"
+            data-recipe="{{ recipe.id }}"
+            data-next="{{ 'public' if recipe.visibility == 'private' else 'private' }}">
+      {{ '🌍 Share publicly' if recipe.visibility == 'private' else '🔒 Make private' }}
+    </button>
     <a class="btn btn-ghost" href="{{ url_for('recipe_edit', recipe_id=recipe.id) }}" data-link>✎ Edit</a>
     <form method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}" id="delete-recipe-form">
       <button class="btn btn-danger" type="submit">🗑 Delete</button>
     </form>
+    {% else %}
+    <details class="report-details">
+      <summary class="btn btn-ghost">🚩 Report issue</summary>
+      <form id="recipe-report-form" class="report-form">
+        <textarea id="recipe-report-message" rows="2" placeholder="What's wrong with this recipe?" maxlength="2000" required></textarea>
+        <button class="btn btn-ghost btn-sm" type="submit">Send report</button>
+      </form>
+    </details>
+    {% endif %}
   </div>
 </article>
 
@@ -85,13 +106,53 @@
 <script>
   (function () {
     const f = document.getElementById('delete-recipe-form');
-    if (!f) return;
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
-      modalConfirm('Delete ' + {{ recipe.title|tojson }} + '? This cannot be undone.', (yes) => {
-        if (yes) f.submit();
+    if (f) {
+      f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        modalConfirm('Delete ' + {{ recipe.title|tojson }} + '? This cannot be undone.', (yes) => {
+          if (yes) f.submit();
+        });
       });
-    });
+    }
+    const visBtn = document.getElementById('visibility-toggle');
+    if (visBtn) {
+      visBtn.addEventListener('click', async () => {
+        const next = visBtn.dataset.next;
+        try {
+          const res = await fetch(`/api/recipes/${visBtn.dataset.recipe}/visibility`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visibility: next }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update sharing');
+          location.reload();
+        } catch (err) {
+          toast(String(err.message || err));
+        }
+      });
+    }
+    const rf = document.getElementById('recipe-report-form');
+    if (rf) {
+      rf.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const message = (document.getElementById('recipe-report-message').value || '').trim();
+        if (!message) return;
+        try {
+          const res = await fetch('/api/report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ recipe_id: {{ recipe.id }}, message }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Could not send report');
+          document.getElementById('recipe-report-message').value = '';
+          toast('Thanks — report sent to the admin');
+        } catch (err) {
+          toast(String(err.message || err));
+        }
+      });
+    }
   })();
 </script>
 {% endblock %}

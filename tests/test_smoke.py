@@ -26,8 +26,12 @@ def login(client):
 
 
 def test_auth_required(client):
-    assert client.get("/").status_code == 302
+    # Visitors see a public landing page, but app data and pages stay gated.
+    landing = client.get("/")
+    assert landing.status_code == 200
+    assert b"Create account" in landing.data or b"Sign in" in landing.data
     assert client.get("/api/recipes").status_code == 401
+    assert client.get("/settings").status_code == 302
     assert client.get("/static/style.css").status_code == 200
 
 
@@ -1124,3 +1128,188 @@ def test_qty_filter_uses_kitchen_fractions():
     # not close enough to any common fraction: keep the decimal
     assert appmod.fmt_qty(0.7) == "0.7"
     assert appmod.fmt_qty("") == ""
+
+def _register(client, email, password="s3cret-pass", name="Test User"):
+    r = client.post("/register", data={
+        "name": name, "email": email, "password": password, "password2": password,
+    })
+    assert r.status_code == 302, r.get_data(as_text=True)[:300]
+    return r
+
+
+def _new_recipe(client, title, visibility="private", ingredients=None):
+    ingredients = ingredients or ["salt"]
+    data = {
+        "title": title,
+        "category": "Other",
+        "servings": "2",
+        "difficulty": "Easy",
+        "prep_time": "5",
+        "cook_time": "10",
+        "instructions": "Cook it.",
+        "notes": "",
+        "visibility": visibility,
+        "ingredient_name": ingredients,
+        "ingredient_qty": ["1"] * len(ingredients),
+        "ingredient_unit": ["g"] * len(ingredients),
+        "ingredient_optional": [""] * len(ingredients),
+        "ingredient_section": [""] * len(ingredients),
+    }
+    r = client.post("/recipe/new", data=data, content_type="multipart/form-data")
+    assert r.status_code == 302
+    return int(r.headers["Location"].rsplit("/", 1)[-1])
+
+
+def test_register_login_and_private_recipe_isolation(client):
+    email = "alice@example.com"
+    _register(client, email, name="Alice")
+    assert client.get("/settings").status_code == 200
+    title = "Alice Secret Soup"
+    rid = _new_recipe(client, title, visibility="private")
+
+    # Owner sees their private recipe.
+    titles = [r["title"] for r in client.get("/api/recipes").get_json()]
+    assert title in titles
+    assert client.get(f"/recipe/{rid}").status_code == 200
+
+    # Another registered user does not.
+    other = appmod.app.test_client()
+    _register(other, "bob@example.com", name="Bob")
+    other_titles = [r["title"] for r in other.get("/api/recipes").get_json()]
+    assert title not in other_titles
+    assert other.get(f"/recipe/{rid}").status_code == 404
+    assert other.post(f"/recipe/{rid}/delete").status_code == 404
+
+    # The shared household login acts as admin, so it can still view any recipe.
+    legacy = appmod.app.test_client()
+    assert login(legacy).status_code == 302
+    legacy_titles = [r["title"] for r in legacy.get("/api/recipes").get_json()]
+    assert title in legacy_titles
+    assert legacy.get(f"/recipe/{rid}").status_code == 200
+
+    # Sharing to the global cookbook makes it visible to everyone.
+    r = client.post(f"/api/recipes/{rid}/visibility", json={"visibility": "public"})
+    assert r.get_json()["ok"] is True
+    other_titles = [r["title"] for r in other.get("/api/recipes").get_json()]
+    assert title in other_titles
+    assert other.get(f"/recipe/{rid}").status_code == 200
+    # But Bob can't edit or delete Alice's recipe.
+    assert other.get(f"/recipe/{rid}/edit").status_code == 403
+    assert other.post(f"/api/recipes/{rid}/visibility", json={"visibility": "private"}).status_code == 403
+
+    # Private again hides it.
+    r = client.post(f"/api/recipes/{rid}/visibility", json={"visibility": "private"})
+    assert r.get_json()["ok"] is True
+    other_titles = [r["title"] for r in other.get("/api/recipes").get_json()]
+    assert title not in other_titles
+
+
+def test_notifications_new_recipe_defaults_private_for_accounts(client):
+    _register(client, "carol@example.com", name="Carol")
+    rid = _new_recipe(client, "Carol Default Dish")  # visibility omitted
+    rec = appmod.get_recipe(rid)
+    assert rec["visibility"] == "private"
+
+
+def test_shopping_meals_history_are_per_user(client):
+    a = client
+    _register(a, "shopper-a@example.com", name="Shopper A")
+    b = appmod.app.test_client()
+    _register(b, "shopper-b@example.com", name="Shopper B")
+    legacy = appmod.app.test_client()
+    login(legacy)
+
+    a.post("/api/shopping/add", json={"name": "a-only-milk", "qty": 1, "unit": "l"})
+    b.post("/api/shopping/add", json={"name": "b-only-eggs", "qty": 6})
+    legacy.post("/api/shopping/add", json={"name": "household-bread", "qty": 1})
+
+    a_names = [i["name"] for i in a.get("/api/shopping").get_json()]
+    b_names = [i["name"] for i in b.get("/api/shopping").get_json()]
+    l_names = [i["name"] for i in legacy.get("/api/shopping").get_json()]
+    assert "a-only-milk" in a_names and "b-only-eggs" not in a_names
+    assert "b-only-eggs" in b_names and "a-only-milk" not in b_names
+    assert "household-bread" in l_names and "a-only-milk" not in l_names
+
+    # Meal planner rows are scoped too.
+    rid = _new_recipe(a, "A Meal Recipe")
+    r = a.post("/api/meals", json={"recipe_id": rid})
+    assert r.get_json()["ok"] is True
+    assert len(a.get("/api/meals").get_json()) == 1
+    assert all(m["recipe_id"] != rid for m in b.get("/api/meals").get_json())
+    assert all(m["recipe_id"] != rid for m in legacy.get("/api/meals").get_json())
+
+    # Bob cannot delete Alice's meal.
+    meal_id = a.get("/api/meals").get_json()[0]["id"]
+    assert b.delete(f"/api/meals/{meal_id}").status_code == 404
+
+
+def test_admin_requires_admin_and_manages_users(client):
+    user = appmod.app.test_client()
+    _register(user, "dave@example.com", name="Dave")
+    assert user.get("/admin").status_code == 404
+    assert user.get("/api/admin/overview").status_code == 403
+
+    admin = client
+    login(admin)  # legacy shared login acts as household admin
+    overview = admin.get("/api/admin/overview")
+    assert overview.status_code == 200
+    data = overview.get_json()
+    assert data["stats"]["users"] >= 1
+    dave = [u for u in data["users"] if u["email"] == "dave@example.com"][0]
+    assert dave["role"] == "user"
+    assert admin.get("/admin").status_code == 200
+
+    r = admin.post(f"/api/admin/users/{dave['id']}/action", json={"action": "make_admin"})
+    assert r.get_json()["ok"] is True
+    overview = admin.get("/api/admin/overview").get_json()
+    assert [u for u in overview["users"] if u["id"] == dave["id"]][0]["role"] == "admin"
+    r = admin.post(f"/api/admin/users/{dave['id']}/action", json={"action": "remove_admin"})
+    assert r.get_json()["ok"] is True
+
+    r = admin.post(f"/api/admin/users/{dave['id']}/action", json={"action": "deactivate"})
+    assert r.get_json()["ok"] is True
+    # Disabled user's existing session stops working and they can't sign in.
+    assert user.get("/api/recipes").status_code == 401
+    fresh = appmod.app.test_client()
+    bad = fresh.post("/login", data={"email": "dave@example.com", "password": "s3cret-pass"})
+    assert bad.status_code == 200
+    assert "disabled" in bad.get_data(as_text=True).lower()
+
+
+def test_password_reset_flow_via_admin_link(client):
+    user = appmod.app.test_client()
+    _register(user, "erin@example.com", password="old-password", name="Erin")
+    admin = client
+    login(admin)
+    overview = admin.get("/api/admin/overview").get_json()
+    erin = [u for u in overview["users"] if u["email"] == "erin@example.com"][0]
+    r = admin.post(f"/api/admin/users/{erin['id']}/action", json={"action": "reset_link"})
+    link = r.get_json()["link"]
+    assert "/reset-password/" in link
+    token = link.rsplit("/reset-password/", 1)[1]
+
+    anon = appmod.app.test_client()
+    assert anon.get(f"/reset-password/{token}").status_code == 200
+    r = anon.post(f"/reset-password/{token}", data={
+        "password": "new-password-1", "password2": "new-password-1",
+    })
+    assert r.status_code == 302
+    # Token is single-use.
+    assert anon.get(f"/reset-password/{token}").status_code == 400
+    # Old password no longer works; new one does.
+    check = appmod.app.test_client()
+    assert check.post("/login", data={"email": "erin@example.com", "password": "old-password"}).status_code == 200
+    ok = check.post("/login", data={"email": "erin@example.com", "password": "new-password-1"})
+    assert ok.status_code == 302
+    assert check.get("/api/recipes").status_code == 200
+
+
+def test_public_landing_shows_public_recipes_only(client):
+    owner = appmod.app.test_client()
+    _register(owner, "frank@example.com", name="Frank")
+    _new_recipe(owner, "Frank Public Stew", visibility="public")
+    _new_recipe(owner, "Frank Private Pie", visibility="private")
+    anon = appmod.app.test_client()
+    html = anon.get("/").get_data(as_text=True)
+    assert "Frank Public Stew" in html
+    assert "Frank Private Pie" not in html

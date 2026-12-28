@@ -596,6 +596,11 @@ if (document.getElementById('recipes')) {
       addRecipeToShopping(r.id, r.title);
     });
     const title = el('h2', null, r.title);
+    if (r.visibility === 'private') {
+      const lock = el('span', 'chip vis-chip vis-private', '🔒 Private');
+      title.appendChild(document.createTextNode(' '));
+      title.appendChild(lock);
+    }
     const cat = el('div', 'meta');
     cat.appendChild(el('span', 'chip chip-tag', `${catEmoji(r.category_name, r.category_emoji)} ${r.category_name}`));
     const metaRow = el('div', 'meta');

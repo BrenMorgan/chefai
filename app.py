@@ -1,17 +1,22 @@
+import hashlib
 import hmac
 import io
 import json
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
-from flask import (Flask, g, jsonify, redirect, render_template, request,
+from flask import (Flask, abort, g, jsonify, redirect, render_template, request,
                    send_from_directory, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
 
 try:
     from PIL import Image as PILImage, ImageDraw as PILImageDraw, ImageOps
@@ -65,6 +70,29 @@ def _load_secret_key():
 
 APP_PASSWORD = os.environ.get("RECIPES_PASSWORD", "").strip()
 VISION_API_KEY = os.environ.get("VISION_API_KEY", "").strip()
+
+_RESET_TOKEN_TTL = timedelta(hours=1)
+_SETTING_ENV = {
+    "public_url": "RECIPES_PUBLIC_URL",
+    "google_client_id": "GOOGLE_CLIENT_ID",
+    "google_client_secret": "GOOGLE_CLIENT_SECRET",
+    "smtp_host": "RECIPES_SMTP_HOST",
+    "smtp_port": "RECIPES_SMTP_PORT",
+    "smtp_user": "RECIPES_SMTP_USER",
+    "smtp_password": "RECIPES_SMTP_PASSWORD",
+    "smtp_from": "RECIPES_SMTP_FROM",
+    "resend_api_key": "RESEND_API_KEY",
+    "allow_registration": "RECIPES_ALLOW_REGISTRATION",
+}
+_GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _env_admin_emails():
+    raw = os.environ.get("RECIPES_ADMIN_EMAILS", "")
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
@@ -448,11 +476,318 @@ def close_db(exc):
         db.close()
 
 
+def get_setting(key, default=""):
+    """Read a site setting: environment overrides the admin-editable DB value."""
+    env_name = _SETTING_ENV.get(key)
+    if env_name:
+        val = os.environ.get(env_name)
+        if val is not None and val.strip() != "":
+            return val.strip()
+    row = get_db().execute(
+        "SELECT value FROM app_settings WHERE key = ?", (key,)
+    ).fetchone()
+    if row is not None and row["value"] is not None:
+        return str(row["value"]).strip()
+    return default
+
+
+def set_setting(key, value):
+    db = get_db()
+    db.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, str(value or "")),
+    )
+
+
+def current_user():
+    """The signed-in registered user row as a dict, or None."""
+    # Cache within the app context, keyed by the session identity. In production
+    # each request has a fresh app context; keying also keeps tests (and any
+    # long-lived context) from leaking one client's user into another's request.
+    key = (session.get("user_id"), session.get("uv"), session.get("auth"))
+    if getattr(g, "_current_user_key", None) == key:
+        return g._current_user
+    user = None
+    uid = key[0]
+    if uid:
+        row = get_db().execute(
+            "SELECT * FROM users WHERE id = ?", (uid,)
+        ).fetchone()
+        if (row is not None and row["is_active"]
+                and session.get("uv") == row["token_version"]):
+            user = dict(row)
+    g._current_user_key = key
+    g._current_user = user
+    return user
+
+
+def legacy_session_active():
+    return bool(session.get("auth")) and current_user() is None
+
+
+def is_authenticated():
+    return current_user() is not None or legacy_session_active()
+
+
+def is_admin():
+    user = current_user()
+    if user is not None:
+        return user.get("role") == "admin"
+    return legacy_session_active()
+
+
+def data_owner_id():
+    """Personal-data scope: the registered user's id, or NULL for the shared household login."""
+    user = current_user()
+    return user["id"] if user else None
+
+
+def account_payload(user):
+    if not user:
+        return None
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "name": user.get("name") or "",
+        "role": user.get("role") or "user",
+        "avatar": user.get("avatar") or "",
+        "has_password": bool(user.get("password_hash")),
+        "google_linked": bool(user.get("google_sub")),
+    }
+
+
+def safe_next(raw, default=None):
+    nxt = raw or ""
+    if nxt.startswith("/") and not nxt.startswith("//") and not nxt.startswith("/\\"):
+        return nxt
+    return default or url_for("index")
+
+
+def recipe_visibility_sql(alias="r"):
+    """SQL predicate + params limiting recipes to what the current viewer may see."""
+    if is_admin():
+        return "1=1", []
+    if not is_authenticated():
+        return f"{alias}.visibility = 'public'", []
+    user = current_user()
+    if user is not None:
+        return f"({alias}.visibility = 'public' OR {alias}.owner_id = ?)", [user["id"]]
+    return f"({alias}.visibility = 'public' OR {alias}.owner_id IS NULL)", []
+
+
+def can_view_recipe(recipe):
+    if not recipe:
+        return False
+    if is_admin():
+        return True
+    if (recipe.get("visibility") or "public") == "public":
+        return True
+    if not is_authenticated():
+        return False
+    user = current_user()
+    if user is not None:
+        return recipe.get("owner_id") == user["id"]
+    return recipe.get("owner_id") is None
+
+
+def can_edit_recipe(recipe):
+    if not recipe or not is_authenticated():
+        return False
+    if is_admin():
+        return True
+    user = current_user()
+    if user is not None:
+        return recipe.get("owner_id") == user["id"]
+    return recipe.get("owner_id") is None
+
+
+def _client_base_url():
+    configured = get_setting("public_url").rstrip("/")
+    if configured:
+        return configured
+    proto = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip()
+    if not proto:
+        proto = request.scheme
+    host = (request.headers.get("X-Forwarded-Host") or request.host).strip()
+    return f"{proto}://{host}"
+
+
+def google_configured():
+    return bool(get_setting("google_client_id") and get_setting("google_client_secret"))
+
+
+def google_redirect_uri():
+    return _client_base_url() + url_for("google_callback")
+
+
+def registration_enabled():
+    val = get_setting("allow_registration", "1").strip().lower()
+    return val not in ("0", "false", "no", "off")
+
+
+def mail_configured():
+    return bool(get_setting("smtp_host") or get_setting("resend_api_key"))
+
+
+def _send_email(to, subject, body):
+    """Send via Resend (if configured) or SMTP; returns True on success."""
+    resend_key = get_setting("resend_api_key")
+    sender = get_setting("smtp_from")
+    if resend_key:
+        if requests is None:
+            app.logger.warning("Email not sent: requests library unavailable")
+            return False
+        try:
+            resp = requests.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}",
+                         "Content-Type": "application/json"},
+                json={"from": sender or "Chefai <onboarding@resend.dev>",
+                      "to": [to], "subject": subject, "text": body},
+                timeout=10,
+            )
+            if 200 <= resp.status_code < 300:
+                return True
+            app.logger.warning("Resend email failed: HTTP %s", resp.status_code)
+            return False
+        except Exception as exc:
+            app.logger.warning("Resend email failed: %s", exc)
+            return False
+    host = get_setting("smtp_host")
+    if not host:
+        return False
+    user = get_setting("smtp_user")
+    password = get_setting("smtp_password")
+    sender = sender or user
+    if not sender:
+        app.logger.warning("SMTP sender not configured")
+        return False
+    try:
+        port = int(get_setting("smtp_port") or "587")
+    except ValueError:
+        port = 587
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to
+    msg.set_content(body)
+    try:
+        context = ssl.create_default_context()
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=12, context=context) as srv:
+                if user:
+                    srv.login(user, password)
+                srv.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=12) as srv:
+                srv.ehlo()
+                try:
+                    srv.starttls(context=context)
+                    srv.ehlo()
+                except smtplib.SMTPNotSupportedError:
+                    pass
+                if user:
+                    srv.login(user, password)
+                srv.send_message(msg)
+        return True
+    except Exception as exc:
+        app.logger.warning("SMTP email failed: %s", exc)
+        return False
+
+
+def _hash_reset_token(token):
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _fmt_dt(dt):
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _create_password_reset(db, user_id):
+    db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+    token = secrets.token_urlsafe(32)
+    expires = _fmt_dt(_utcnow() + _RESET_TOKEN_TTL)
+    db.execute(
+        "INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+        (user_id, _hash_reset_token(token), expires),
+    )
+    return token
+
+
+def _reset_link_for(token):
+    return f"{_client_base_url()}/reset-password/{token}"
+
+
+def _login_user(user_id):
+    db = get_db()
+    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        return False
+    session.clear()
+    session.permanent = True
+    session["user_id"] = row["id"]
+    session["uv"] = row["token_version"]
+    db.execute(
+        "UPDATE users SET last_login_at = datetime('now') WHERE id = ?", (row["id"],)
+    )
+    db.commit()
+    g._current_user_key = None  # force a clean re-read if called again this request
+    return True
+
+
+def _validate_email(email):
+    return bool(_EMAIL_RE.match(email or "")) and len(email) <= 254
+
+
 def init_db():
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
     db.executescript(
         """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            name TEXT DEFAULT '',
+            password_hash TEXT DEFAULT '',
+            google_sub TEXT UNIQUE,
+            avatar TEXT DEFAULT '',
+            role TEXT DEFAULT 'user',
+            is_active INTEGER DEFAULT 1,
+            token_version INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT (datetime('now')),
+            last_login_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS password_resets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT,
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS content_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            recipe_id INTEGER,
+            message TEXT NOT NULL,
+            status TEXT DEFAULT 'open',
+            created_at TEXT DEFAULT (datetime('now')),
+            resolved_at TEXT
+        );
+
         CREATE TABLE IF NOT EXISTS categories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
@@ -470,6 +805,8 @@ def init_db():
             instructions TEXT DEFAULT '',
             image TEXT DEFAULT '',
             notes TEXT DEFAULT '',
+            owner_id INTEGER,
+            visibility TEXT DEFAULT 'public',
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
         );
@@ -496,6 +833,7 @@ def init_db():
             price REAL,
             barcode TEXT,
             week INTEGER,
+            user_id INTEGER,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (source_recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
         );
@@ -513,7 +851,8 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             created_at TEXT DEFAULT (datetime('now')),
             total REAL DEFAULT 0,
-            items TEXT NOT NULL
+            items TEXT NOT NULL,
+            user_id INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS meals (
@@ -523,6 +862,7 @@ def init_db():
             week INTEGER,
             position INTEGER DEFAULT 0,
             ingredients TEXT DEFAULT '',
+            user_id INTEGER,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
         );
@@ -552,11 +892,23 @@ def init_db():
         db.execute("ALTER TABLE meals ADD COLUMN position INTEGER DEFAULT 0")
     if "ingredients" not in mcols:
         db.execute("ALTER TABLE meals ADD COLUMN ingredients TEXT DEFAULT ''")
+    if "user_id" not in mcols:
+        db.execute("ALTER TABLE meals ADD COLUMN user_id INTEGER")
+    if "user_id" not in cols:
+        db.execute("ALTER TABLE shopping_items ADD COLUMN user_id INTEGER")
+    hcols = [r[1] for r in db.execute("PRAGMA table_info(shopping_history)").fetchall()]
+    if "user_id" not in hcols:
+        db.execute("ALTER TABLE shopping_history ADD COLUMN user_id INTEGER")
 
     # Migration: add photo column to recipes on existing databases.
     rcols = [r[1] for r in db.execute("PRAGMA table_info(recipes)").fetchall()]
     if "image" not in rcols:
         db.execute("ALTER TABLE recipes ADD COLUMN image TEXT DEFAULT ''")
+    if "owner_id" not in rcols:
+        db.execute("ALTER TABLE recipes ADD COLUMN owner_id INTEGER")
+    if "visibility" not in rcols:
+        db.execute("ALTER TABLE recipes ADD COLUMN visibility TEXT DEFAULT 'public'")
+    db.execute("UPDATE recipes SET visibility = 'public' WHERE visibility IS NULL OR visibility = ''")
 
     # Migration: recipe notes (a "Notes"/"Tips" block from the source page) and
     # per-ingredient section headings ("For the sauce", "Icing", …).
@@ -632,6 +984,20 @@ def init_db():
                 "UPDATE categories SET emoji=? WHERE id=?",
                 (guessed, r["id"]),
             )
+
+    db.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_recipes_owner ON recipes(owner_id);
+        CREATE INDEX IF NOT EXISTS idx_recipes_visibility ON recipes(visibility);
+        CREATE INDEX IF NOT EXISTS idx_shopping_user ON shopping_items(user_id);
+        CREATE INDEX IF NOT EXISTS idx_meals_user ON meals(user_id);
+        CREATE INDEX IF NOT EXISTS idx_history_user ON shopping_history(user_id);
+        """
+    )
+    for email in _env_admin_emails():
+        db.execute(
+            "UPDATE users SET role = 'admin' WHERE lower(email) = ?", (email,)
+        )
     db.commit()
 
     has_recipes = db.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
@@ -668,14 +1034,17 @@ def init_db():
 def load_recipes():
     """Return recipes with category, ingredient count and total time."""
     db = get_db()
+    clause, params = recipe_visibility_sql("r")
     rows = db.execute(
-        """
+        f"""
         SELECT r.*, c.name AS category_name, c.emoji AS category_emoji,
                (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id = r.id) AS ingredient_count
         FROM recipes r
         LEFT JOIN categories c ON c.id = r.category_id
+        WHERE {clause}
         ORDER BY r.title COLLATE NOCASE
-        """
+        """,
+        params,
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -717,10 +1086,12 @@ def group_ingredients(rows):
 
 def fetch_categories():
     db = get_db()
+    clause, params = recipe_visibility_sql("r")
     rows = db.execute(
         "SELECT c.*,"
-        " (SELECT COUNT(*) FROM recipes r WHERE r.category_id = c.id) AS recipe_count"
-        " FROM categories c ORDER BY c.name COLLATE NOCASE"
+        f" (SELECT COUNT(*) FROM recipes r WHERE r.category_id = c.id AND ({clause})) AS recipe_count"
+        " FROM categories c ORDER BY c.name COLLATE NOCASE",
+        params,
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -1746,20 +2117,33 @@ def upsert_recipe(recipe_id=None):
         request.form.get("notes", "").strip(),
     )
 
+    visibility_in = (request.form.get("visibility") or "").strip().lower()
+    if visibility_in in ("public", "private"):
+        visibility = visibility_in
+    elif recipe_id is None:
+        visibility = "private" if current_user() is not None else "public"
+    else:
+        vis_row = db.execute(
+            "SELECT visibility FROM recipes WHERE id = ?", (recipe_id,)
+        ).fetchone()
+        visibility = (vis_row["visibility"] if vis_row else "public") or "public"
+
     if recipe_id is None:
+        owner_id = current_user()["id"] if current_user() is not None else None
         cur = db.execute(
             """INSERT INTO recipes
                (title, category_id, servings, difficulty, prep_time, cook_time,
-                instructions, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            fields,
+                instructions, notes, owner_id, visibility)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            fields + (owner_id, visibility),
         )
         recipe_id = cur.lastrowid
     else:
         db.execute(
             """UPDATE recipes SET title=?, category_id=?, servings=?, difficulty=?,
-               prep_time=?, cook_time=?, instructions=?, notes=? WHERE id=?""",
-            fields + (recipe_id,),
+               prep_time=?, cook_time=?, instructions=?, notes=?, visibility=?
+               WHERE id=?""",
+            fields + (visibility, recipe_id),
         )
     ing_rows = list(parse_ingredient_rows())
     if recipe_id is None or any(row[0] for row in ing_rows):
@@ -1805,54 +2189,375 @@ def upsert_recipe(recipe_id=None):
 
 @app.route("/uploads/<path:filename>")
 def uploads(filename):
+    db = get_db()
+    refs = db.execute(
+        "SELECT id, owner_id, visibility FROM recipes WHERE image = ?", (filename,)
+    ).fetchall()
+    if refs:
+        allowed = False
+        for r in refs:
+            recipe = dict(r)
+            if recipe["visibility"] == "public" or can_view_recipe(recipe):
+                allowed = True
+                break
+        if not allowed:
+            abort(404)
     return send_from_directory(UPLOAD_DIR, filename)
 
 
-_PUBLIC_PATHS = {"/login", "/logout", "/manifest.webmanifest", "/sw.js",
-                 "/favicon.ico"}
+_PUBLIC_PATHS = {"/", "/login", "/logout", "/register", "/forgot-password",
+                 "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
 
 
 @app.before_request
 def _require_login():
-    """Gate everything behind the shared password (when one is configured)."""
-    if not APP_PASSWORD:
-        return None
+    """Gate the app behind a login; the landing/login/register pages stay public."""
     path = request.path
-    if path.startswith("/static/") or path in _PUBLIC_PATHS:
+    if (path.startswith("/static/") or path.startswith("/uploads/")
+            or path.startswith("/reset-password/")
+            or path.startswith("/auth/google")):
         return None
-    if session.get("auth"):
+    if path in _PUBLIC_PATHS:
         return None
+    if is_authenticated():
+        return None
+    if not APP_PASSWORD:
+        has_users = get_db().execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if not has_users:
+            session["auth"] = True
+            session.permanent = True
+            return None
     if path.startswith("/api/") or request.accept_mimetypes.best == "application/json":
         return jsonify({"ok": False, "error": "Please sign in."}), 401
-    return redirect(url_for("login", next=path))
+    nxt = request.full_path.rstrip("?") if request.query_string else path
+    return redirect(url_for("login", next=nxt))
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if not APP_PASSWORD:
-        return redirect(url_for("index"))
     nxt = request.values.get("next", "")
-    if not (nxt.startswith("/") and not nxt.startswith("//")):
-        nxt = url_for("index")
+    safe = safe_next(nxt, "")
+    if request.method == "GET" and is_authenticated():
+        return redirect(safe or url_for("index"))
+    error = None
+    email = ""
+    if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password") or ""
+        if email:
+            row = get_db().execute(
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email,)
+            ).fetchone()
+            if (row is not None and row["password_hash"]
+                    and check_password_hash(row["password_hash"], password)):
+                if not row["is_active"]:
+                    error = "This account has been disabled. Contact the admin."
+                else:
+                    _login_user(row["id"])
+                    return redirect(safe_next(request.form.get("next"), nxt))
+            else:
+                time.sleep(0.35)
+                error = "Incorrect email or password."
+        elif APP_PASSWORD:
+            # Existing shared-password login stays supported (Chefai's household).
+            if hmac.compare_digest(password, APP_PASSWORD):
+                session.clear()
+                session.permanent = True
+                session["auth"] = True
+                return redirect(safe_next(request.form.get("next"), nxt))
+            time.sleep(1)
+            error = "Wrong password — try again."
+        else:
+            error = "Enter your email and password."
+    notice = None
+    if request.args.get("reset"):
+        notice = "Password updated — sign in with your new password."
+    elif request.args.get("registered"):
+        notice = "Account created — welcome!"
+    gcode = request.args.get("google")
+    if gcode == "unconfigured":
+        error = error or "Google sign-in isn't configured yet."
+    elif gcode == "cancelled":
+        error = error or "Google sign-in was cancelled."
+    elif gcode in ("state", "failed"):
+        error = error or "Google sign-in could not be completed. Please try again."
+    elif gcode == "disabled":
+        error = error or "That Google account is disabled or already linked elsewhere."
+    return render_template(
+        "login.html", error=error, notice=notice, next=nxt, email=email,
+        google_enabled=google_configured(), auth_enabled=bool(APP_PASSWORD),
+        registration_open=registration_enabled(),
+    )
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    nxt = request.values.get("next", "")
+    safe = safe_next(nxt, "")
+    if request.method == "GET" and is_authenticated():
+        return redirect(safe or url_for("index"))
+    error = None
+    form = {"name": "", "email": ""}
+    if request.method == "POST":
+        form["name"] = (request.form.get("name") or "").strip()[:80]
+        form["email"] = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password") or ""
+        confirm = request.form.get("password2") or request.form.get("confirm") or ""
+        if not registration_enabled():
+            error = "Registration is currently closed. Please ask the admin for an account."
+        elif not _validate_email(form["email"]):
+            error = "Enter a valid email address."
+        elif len(password) < 8:
+            error = "Password must be at least 8 characters."
+        elif password != confirm:
+            error = "Those passwords don't match."
+        else:
+            db = get_db()
+            dup = db.execute(
+                "SELECT id FROM users WHERE email = ? COLLATE NOCASE", (form["email"],)
+            ).fetchone()
+            if dup is not None:
+                error = "An account with that email already exists. Try signing in instead."
+            else:
+                role = "admin" if form["email"] in _env_admin_emails() else "user"
+                try:
+                    cur = db.execute(
+                        "INSERT INTO users (email, name, password_hash, role)"
+                        " VALUES (?, ?, ?, ?)",
+                        (form["email"], form["name"],
+                         generate_password_hash(password), role),
+                    )
+                    db.commit()
+                except sqlite3.IntegrityError:
+                    error = "An account with that email already exists."
+                else:
+                    _login_user(cur.lastrowid)
+                    return redirect(safe or url_for("index"))
+    return render_template(
+        "register.html", error=error, form=form, next=nxt, closed=not registration_enabled(),
+        google_enabled=google_configured(),
+    )
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    sent = False
+    error = None
+    email = ""
+    no_mail = False
+    if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
+        if not _validate_email(email):
+            error = "Enter a valid email address."
+        else:
+            sent = True
+            db = get_db()
+            row = db.execute(
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE AND is_active = 1",
+                (email,),
+            ).fetchone()
+            if row is not None:
+                token = _create_password_reset(db, row["id"])
+                link = _reset_link_for(token)
+                body = (
+                    f"Hi {row['name'] or 'there'},\n\n"
+                    "Someone asked to reset the password for your Chefai account.\n"
+                    f"Open this link within 1 hour to set a new password:\n\n{link}\n\n"
+                    "If you didn't ask for this, you can safely ignore this email.\n"
+                )
+                if _send_email(row["email"], "Reset your Chefai password", body):
+                    db.commit()
+                else:
+                    db.rollback()
+                    no_mail = True
+                    app.logger.info("Password reset link for %s: %s", row["email"], link)
+            elif not mail_configured():
+                no_mail = True
+    return render_template(
+        "forgot_password.html", sent=sent, error=error, email=email,
+        no_mail=no_mail, mail_configured=mail_configured(),
+    )
+
+
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    db = get_db()
+    row = db.execute(
+        "SELECT pr.*, u.is_active FROM password_resets pr"
+        " JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ?",
+        (_hash_reset_token(token),),
+    ).fetchone()
+    valid = (
+        row is not None and row["used_at"] is None and row["is_active"]
+        and row["expires_at"] >= _fmt_dt(_utcnow())
+    )
+    if not valid:
+        return render_template(
+            "reset_password.html", valid=False,
+            error="This reset link is invalid or has expired.",
+        ), 400
     error = None
     if request.method == "POST":
-        if hmac.compare_digest(request.form.get("password", ""), APP_PASSWORD):
-            session.permanent = True
-            session["auth"] = True
-            return redirect(nxt)
-        time.sleep(1)
-        error = "Wrong password — try again."
-    return render_template("login.html", error=error, next=nxt)
+        password = request.form.get("password") or ""
+        confirm = request.form.get("password2") or request.form.get("confirm") or ""
+        if len(password) < 8:
+            error = "Password must be at least 8 characters."
+        elif password != confirm:
+            error = "Those passwords don't match."
+        else:
+            db.execute(
+                "UPDATE users SET password_hash = ?, token_version = token_version + 1"
+                " WHERE id = ?",
+                (generate_password_hash(password), row["user_id"]),
+            )
+            db.execute(
+                "UPDATE password_resets SET used_at = datetime('now') WHERE id = ?",
+                (row["id"],),
+            )
+            db.execute("DELETE FROM password_resets WHERE user_id = ?", (row["user_id"],))
+            db.commit()
+            return redirect(url_for("login", reset=1))
+    return render_template("reset_password.html", valid=True, error=error)
+
+
+def _google_exchange_and_profile(code, redirect_uri):
+    """Swap OAuth code for an access token and fetch the Google profile."""
+    if requests is None:
+        raise RuntimeError("requests unavailable")
+    token_resp = requests.post(
+        _GOOGLE_TOKEN_URL,
+        data={
+            "code": code,
+            "client_id": get_setting("google_client_id"),
+            "client_secret": get_setting("google_client_secret"),
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        },
+        timeout=10,
+    )
+    token_resp.raise_for_status()
+    access = (token_resp.json() or {}).get("access_token")
+    if not access:
+        raise ValueError("No access token from Google")
+    prof_resp = requests.get(
+        _GOOGLE_USERINFO_URL,
+        headers={"Authorization": f"Bearer {access}"},
+        timeout=10,
+    )
+    prof_resp.raise_for_status()
+    return prof_resp.json()
+
+
+@app.route("/auth/google")
+def google_login():
+    if not google_configured():
+        return redirect(url_for("login", google="unconfigured"))
+    state = secrets.token_urlsafe(24)
+    session["oauth_state"] = state
+    session["oauth_next"] = safe_next(request.args.get("next"), url_for("index"))
+    params = {
+        "client_id": get_setting("google_client_id"),
+        "redirect_uri": google_redirect_uri(),
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "access_type": "online",
+        "prompt": "select_account",
+    }
+    return redirect(_GOOGLE_AUTH_URL + "?" + urlencode(params))
+
+
+@app.route("/auth/google/callback")
+def google_callback():
+    expected = session.pop("oauth_state", None)
+    nxt = session.pop("oauth_next", None) or url_for("index")
+    if request.args.get("error"):
+        return redirect(url_for("login", google="cancelled"))
+    got = request.args.get("state")
+    if not expected or not got or not hmac.compare_digest(str(expected), str(got)):
+        return redirect(url_for("login", google="state"))
+    if not google_configured():
+        return redirect(url_for("login", google="unconfigured"))
+    code = request.args.get("code") or ""
+    if not code:
+        return redirect(url_for("login", google="failed"))
+    try:
+        profile = _google_exchange_and_profile(code, google_redirect_uri())
+    except Exception as exc:
+        app.logger.warning("Google sign-in failed: %s", exc)
+        return redirect(url_for("login", google="failed"))
+    email = str(profile.get("email") or "").strip().lower()
+    sub = str(profile.get("sub") or "").strip()
+    verified = profile.get("email_verified")
+    if isinstance(verified, str):
+        verified = verified.strip().lower() == "true"
+    if not sub or not _validate_email(email) or verified is False:
+        return redirect(url_for("login", google="failed"))
+    db = get_db()
+    row = db.execute("SELECT * FROM users WHERE google_sub = ?", (sub,)).fetchone()
+    uid = None
+    if row is not None:
+        if not row["is_active"]:
+            return redirect(url_for("login", google="disabled"))
+        uid = row["id"]
+    else:
+        by_email = db.execute(
+            "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email,)
+        ).fetchone()
+        if by_email is not None:
+            if by_email["google_sub"] and by_email["google_sub"] != sub:
+                return redirect(url_for("login", google="disabled"))
+            if not by_email["is_active"]:
+                return redirect(url_for("login", google="disabled"))
+            db.execute(
+                "UPDATE users SET google_sub = ?,"
+                " avatar = CASE WHEN avatar IS NULL OR avatar = '' THEN ? ELSE avatar END,"
+                " name = CASE WHEN name IS NULL OR name = '' THEN ? ELSE name END"
+                " WHERE id = ?",
+                (sub, profile.get("picture") or "", profile.get("name") or "",
+                 by_email["id"]),
+            )
+            db.commit()
+            uid = by_email["id"]
+        else:
+            role = "admin" if email in _env_admin_emails() else "user"
+            cur = db.execute(
+                "INSERT INTO users (email, name, password_hash, google_sub, avatar, role)"
+                " VALUES (?, ?, '', ?, ?, ?)",
+                (email, profile.get("name") or "", sub, profile.get("picture") or "",
+                 role),
+            )
+            db.commit()
+            uid = cur.lastrowid
+    _login_user(uid)
+    return redirect(safe_next(nxt))
 
 
 @app.route("/logout", methods=["GET", "POST"])
 def logout():
     session.clear()
-    return redirect(url_for("login"))
+    return redirect(url_for("index"))
 
 
 @app.route("/")
 def index():
+    if not is_authenticated():
+        db = get_db()
+        public_count = db.execute(
+            "SELECT COUNT(*) AS n FROM recipes WHERE visibility = 'public'"
+        ).fetchone()["n"]
+        previews = [dict(r) for r in db.execute(
+            "SELECT r.id, r.title, r.image, r.prep_time, r.cook_time, r.servings,"
+            " c.name AS category_name, c.emoji AS category_emoji"
+            " FROM recipes r LEFT JOIN categories c ON c.id = r.category_id"
+            " WHERE r.visibility = 'public'"
+            " ORDER BY (r.image IS NULL OR r.image = '') ASC, r.id DESC LIMIT 6"
+        ).fetchall()]
+        return render_template(
+            "landing.html", public_count=public_count, previews=previews,
+            google_enabled=google_configured(),
+            registration_open=registration_enabled(),
+        )
     return render_template("index.html", categories=fetch_categories())
 
 
@@ -1862,15 +2567,18 @@ def api_recipes():
     q = (request.args.get("q") or "").strip()
     cat = request.args.get("cat") or ""
     sort = request.args.get("sort") or "name"
+    clause, vis_params = recipe_visibility_sql("r")
 
-    sql = """
+    sql = f"""
         SELECT r.*, c.name AS category_name, c.emoji AS category_emoji,
+               u.name AS owner_name,
                (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id = r.id) AS ingredient_count
         FROM recipes r
         LEFT JOIN categories c ON c.id = r.category_id
-        WHERE 1=1
+        LEFT JOIN users u ON u.id = r.owner_id
+        WHERE ({clause})
     """
-    params = []
+    params = list(vis_params)
     if cat:
         sql += " AND c.name = ?"
         params.append(cat)
@@ -1891,13 +2599,21 @@ def api_recipes():
     }.get(sort, "r.title COLLATE NOCASE ASC")
     sql += f" ORDER BY {order}"
     rows = db.execute(sql, params).fetchall()
-    return jsonify([dict(r) for r in rows])
+    out = []
+    for row in rows:
+        item = dict(row)
+        item["visibility"] = item.get("visibility") or "public"
+        item["can_edit"] = can_edit_recipe(item)
+        out.append(item)
+    return jsonify(out)
 
 
 @app.route("/api/categories", methods=["GET", "POST"])
 def api_categories():
     if request.method == "GET":
         return jsonify(fetch_categories())
+    if not is_admin():
+        return jsonify({"ok": False, "error": "Only an admin can manage shared categories."}), 403
     data = request.get_json(silent=True) or {}
     name = str(data.get("name") or "").strip()
     if not name:
@@ -1918,6 +2634,8 @@ def api_categories():
 
 @app.route("/api/categories/delete", methods=["POST"])
 def api_category_delete():
+    if not is_admin():
+        return jsonify({"ok": False, "error": "Only an admin can manage shared categories."}), 403
     data = request.get_json(silent=True) or {}
     try:
         cid = int(data.get("id"))
@@ -1943,6 +2661,8 @@ def api_category_delete():
 
 @app.route("/api/categories/rename", methods=["POST"])
 def api_category_rename():
+    if not is_admin():
+        return jsonify({"ok": False, "error": "Only an admin can manage shared categories."}), 403
     data = request.get_json(silent=True) or {}
     try:
         cid = int(data.get("id"))
@@ -1977,9 +2697,20 @@ def api_category_rename():
 @app.route("/recipe/<int:recipe_id>")
 def recipe_detail(recipe_id):
     recipe = get_recipe(recipe_id)
-    if recipe is None:
+    if recipe is None or not can_view_recipe(recipe):
         return render_template("404.html"), 404
-    return render_template("detail.html", recipe=recipe)
+    recipe["visibility"] = recipe.get("visibility") or "public"
+    owner_name = ""
+    if recipe.get("owner_id"):
+        row = get_db().execute(
+            "SELECT name, email FROM users WHERE id = ?", (recipe["owner_id"],)
+        ).fetchone()
+        if row is not None:
+            owner_name = row["name"] or row["email"].split("@")[0]
+    return render_template(
+        "detail.html", recipe=recipe, can_edit=can_edit_recipe(recipe),
+        owner_name=owner_name,
+    )
 
 
 @app.route("/recipe/new", methods=["GET", "POST"])
@@ -1997,8 +2728,10 @@ def recipe_new():
 @app.route("/recipe/<int:recipe_id>/edit", methods=["GET", "POST"])
 def recipe_edit(recipe_id):
     recipe = get_recipe(recipe_id)
-    if recipe is None:
+    if recipe is None or not can_view_recipe(recipe):
         return render_template("404.html"), 404
+    if not can_edit_recipe(recipe):
+        abort(403)
     if request.method == "POST":
         rid, err = upsert_recipe(recipe_id)
         if err:
@@ -2013,8 +2746,10 @@ def recipe_edit(recipe_id):
 def recipe_set_photo(recipe_id):
     """Replace/remove a recipe's photo without touching the rest."""
     recipe = get_recipe(recipe_id)
-    if recipe is None:
+    if recipe is None or not can_view_recipe(recipe):
         return jsonify({"ok": False, "error": "Recipe not found"}), 404
+    if not can_edit_recipe(recipe):
+        return jsonify({"ok": False, "error": "You can't edit this recipe."}), 403
     db = get_db()
     if request.files.get("image") and request.files["image"].filename:
         new_img = save_recipe_image(request.files["image"])
@@ -2032,15 +2767,34 @@ def recipe_set_photo(recipe_id):
 
 @app.route("/recipe/<int:recipe_id>/delete", methods=["POST"])
 def recipe_delete(recipe_id):
-    row = get_recipe(recipe_id) or {}
-    if not row:
+    row = get_recipe(recipe_id)
+    if not row or not can_view_recipe(row):
         return render_template("404.html"), 404
+    if not can_edit_recipe(row):
+        abort(403)
     db = get_db()
     db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
     if row.get("image"):
         remove_stored_image(row["image"])
     return redirect(url_for("index"))
+
+
+@app.route("/api/recipes/<int:recipe_id>/visibility", methods=["POST"])
+def api_recipe_visibility(recipe_id):
+    recipe = get_recipe(recipe_id)
+    if recipe is None or not can_view_recipe(recipe):
+        return jsonify({"ok": False, "error": "Recipe not found"}), 404
+    if not can_edit_recipe(recipe):
+        return jsonify({"ok": False, "error": "You can't change this recipe."}), 403
+    data = request.get_json(silent=True) or request.form
+    visibility = str(data.get("visibility") or "").strip().lower()
+    if visibility not in ("public", "private"):
+        return jsonify({"ok": False, "error": "Visibility must be public or private."}), 400
+    db = get_db()
+    db.execute("UPDATE recipes SET visibility = ? WHERE id = ?", (visibility, recipe_id))
+    db.commit()
+    return jsonify({"ok": True, "recipe_id": recipe_id, "visibility": visibility})
 
 
 @app.route("/recipe/<int:recipe_id>/ingredients", methods=["POST"])
@@ -2055,7 +2809,7 @@ def add_recipe_to_shopping(recipe_id):
     actually added also appears in the meal planner (linked to the recipe).
     """
     recipe = get_recipe(recipe_id)
-    if recipe is None:
+    if recipe is None or not can_view_recipe(recipe):
         return jsonify({"ok": False, "error": "Recipe not found"}), 404
     data = request.get_json(silent=True) or request.form
     wanted = data.get("ingredients")
@@ -2065,9 +2819,11 @@ def add_recipe_to_shopping(recipe_id):
     total = len(recipe["ingredients"])
     added = 0
     db = get_db()
+    owner = data_owner_id()
     meal = db.execute(
-        "SELECT id, week, ingredients FROM meals WHERE recipe_id = ? ORDER BY id LIMIT 1",
-        (recipe_id,),
+        "SELECT id, week, ingredients FROM meals WHERE recipe_id = ? AND user_id IS ?"
+        " ORDER BY id LIMIT 1",
+        (recipe_id, owner),
     ).fetchone()
     meal_week = meal["week"] if meal is not None else None
     matched_names = []
@@ -2077,10 +2833,10 @@ def add_recipe_to_shopping(recipe_id):
         matched_names.append(ing["name"])
         db.execute(
             """INSERT INTO shopping_items
-               (name, qty, unit, checked, category, source_recipe_id, week)
-               VALUES (?, ?, ?, 0, ?, ?, ?)""",
+               (name, qty, unit, checked, category, source_recipe_id, week, user_id)
+               VALUES (?, ?, ?, 0, ?, ?, ?, ?)""",
             (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]),
-             recipe_id, meal_week),
+             recipe_id, meal_week, owner),
         )
         added += 1
     meal_added = False
@@ -2092,9 +2848,10 @@ def add_recipe_to_shopping(recipe_id):
             selection = _dump_meal_ingredients(matched_names)
         if meal is None:
             db.execute(
-                "INSERT INTO meals (name, recipe_id, week, position, ingredients)"
-                " VALUES (?, ?, NULL, ?, ?)",
-                (recipe["title"], recipe_id, _next_meal_position(db, None), selection),
+                "INSERT INTO meals (name, recipe_id, week, position, ingredients, user_id)"
+                " VALUES (?, ?, NULL, ?, ?, ?)",
+                (recipe["title"], recipe_id, _next_meal_position(db, None),
+                 selection, owner),
             )
             meal_added = True
         else:
@@ -2160,8 +2917,9 @@ def _selection_from_payload(recipe, raw):
 def _meal_selection_for_recipe(db, recipe_id, recipe):
     """Return the ingredient names a planned meal wants, or None for all."""
     meal = db.execute(
-        "SELECT ingredients FROM meals WHERE recipe_id = ? ORDER BY id LIMIT 1",
-        (recipe_id,),
+        "SELECT ingredients FROM meals WHERE recipe_id = ? AND user_id IS ?"
+        " ORDER BY id LIMIT 1",
+        (recipe_id, data_owner_id()),
     ).fetchone()
     selected = _parse_meal_ingredients(meal["ingredients"] if meal else "")
     if not selected:
@@ -2181,18 +2939,21 @@ def _refresh_meal_selections_after_shopping_change(db, recipe_ids):
     selection resets to the default (all ingredients) — matching the
     "reset when removed from the shopping list" rule.
     """
+    owner = data_owner_id()
     for rid in recipe_ids:
         if rid is None:
             continue
         meals = db.execute(
-            "SELECT id, ingredients FROM meals WHERE recipe_id = ?", (rid,)
+            "SELECT id, ingredients FROM meals WHERE recipe_id = ? AND user_id IS ?",
+            (rid, owner),
         ).fetchall()
         if not meals:
             continue
         remaining = [
             r["name"] for r in db.execute(
-                "SELECT DISTINCT name FROM shopping_items WHERE source_recipe_id = ?"
-                " ORDER BY name", (rid,)
+                "SELECT DISTINCT name FROM shopping_items"
+                " WHERE source_recipe_id = ? AND user_id IS ? ORDER BY name",
+                (rid, owner),
             ).fetchall()
         ]
         # Remember exactly what is left so removed items aren't re-added; if
@@ -2208,14 +2969,18 @@ def _refresh_meal_selections_after_shopping_change(db, recipe_ids):
 
 def _next_meal_position(db, week):
     row = db.execute(
-        "SELECT COALESCE(MAX(position), -1) AS m FROM meals WHERE week IS ?", (week,)
+        "SELECT COALESCE(MAX(position), -1) AS m FROM meals"
+        " WHERE week IS ? AND user_id IS ?",
+        (week, data_owner_id()),
     ).fetchone()
     return (row["m"] if row and row["m"] is not None else -1) + 1
 
 
 def _renumber_meals(db, week):
     rows = db.execute(
-        "SELECT id FROM meals WHERE week IS ? ORDER BY position, id", (week,)
+        "SELECT id FROM meals WHERE week IS ? AND user_id IS ?"
+        " ORDER BY position, id",
+        (week, data_owner_id()),
     ).fetchall()
     for i, row in enumerate(rows):
         db.execute("UPDATE meals SET position = ? WHERE id = ?", (i, row["id"]))
@@ -2230,15 +2995,18 @@ def _sync_recipe_shopping_week(db, recipe_id, week):
     subset, all recipe ingredients sync as before. Unplanning (week=None)
     moves all of the recipe's rows back to the unassigned group.
     """
+    owner = data_owner_id()
     existing = db.execute(
-        "SELECT id, name FROM shopping_items WHERE source_recipe_id = ?",
-        (recipe_id,),
+        "SELECT id, name FROM shopping_items"
+        " WHERE source_recipe_id = ? AND user_id IS ?",
+        (recipe_id, owner),
     ).fetchall()
     if week is None:
         if existing:
             db.execute(
-                "UPDATE shopping_items SET week = NULL WHERE source_recipe_id = ?",
-                (recipe_id,),
+                "UPDATE shopping_items SET week = NULL"
+                " WHERE source_recipe_id = ? AND user_id IS ?",
+                (recipe_id, owner),
             )
             return len(existing)
         return 0
@@ -2246,8 +3014,9 @@ def _sync_recipe_shopping_week(db, recipe_id, week):
     if recipe is None:
         if existing:
             db.execute(
-                "UPDATE shopping_items SET week = ? WHERE source_recipe_id = ?",
-                (week, recipe_id),
+                "UPDATE shopping_items SET week = ?"
+                " WHERE source_recipe_id = ? AND user_id IS ?",
+                (week, recipe_id, owner),
             )
             return len(existing)
         return 0
@@ -2277,10 +3046,10 @@ def _sync_recipe_shopping_week(db, recipe_id, week):
             continue
         db.execute(
             """INSERT INTO shopping_items
-               (name, qty, unit, checked, category, source_recipe_id, week)
-               VALUES (?, ?, ?, 0, ?, ?, ?)""",
+               (name, qty, unit, checked, category, source_recipe_id, week, user_id)
+               VALUES (?, ?, ?, 0, ?, ?, ?, ?)""",
             (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]),
-             recipe_id, week),
+             recipe_id, week, owner),
         )
         existing_names.add(ing["name"])
         added += 1
@@ -2366,8 +3135,10 @@ def api_shopping():
         SELECT s.*, r.title AS from_recipe
         FROM shopping_items s
         LEFT JOIN recipes r ON r.id = s.source_recipe_id
+        WHERE s.user_id IS ?
         ORDER BY s.checked ASC, s.created_at DESC, s.id DESC
-        """
+        """,
+        (data_owner_id(),),
     ).fetchall()
     return jsonify([dict(r) for r in rows])
 
@@ -2377,16 +3148,18 @@ def shopping_toggle():
     data = request.get_json(silent=True) or request.form
     ids = _ids_from_request(data)
     db = get_db()
+    owner = data_owner_id()
     if "checked" in data:
         state = 1 if data.get("checked") else 0
         db.executemany(
-            "UPDATE shopping_items SET checked = ? WHERE id = ?",
-            [(state, i) for i in ids],
+            "UPDATE shopping_items SET checked = ? WHERE id = ? AND user_id IS ?",
+            [(state, i, owner) for i in ids],
         )
     else:
         db.executemany(
-            "UPDATE shopping_items SET checked = 1 - checked WHERE id = ?",
-            [(i,) for i in ids],
+            "UPDATE shopping_items SET checked = 1 - checked"
+            " WHERE id = ? AND user_id IS ?",
+            [(i, owner) for i in ids],
         )
     db.commit()
     return jsonify({"ok": True, "toggled": len(ids)})
@@ -2397,16 +3170,21 @@ def shopping_delete():
     data = request.get_json(silent=True) or request.form
     ids = _ids_from_request(data)
     db = get_db()
+    owner = data_owner_id()
     recipe_ids = set()
     if ids:
         placeholders = ",".join("?" * len(ids))
         for r in db.execute(
             f"SELECT DISTINCT source_recipe_id FROM shopping_items"
-            f" WHERE id IN ({placeholders}) AND source_recipe_id IS NOT NULL",
-            ids,
+            f" WHERE id IN ({placeholders}) AND source_recipe_id IS NOT NULL"
+            " AND user_id IS ?",
+            ids + [owner],
         ):
             recipe_ids.add(r["source_recipe_id"])
-    db.executemany("DELETE FROM shopping_items WHERE id = ?", [(i,) for i in ids])
+    db.executemany(
+        "DELETE FROM shopping_items WHERE id = ? AND user_id IS ?",
+        [(i, owner) for i in ids],
+    )
     _refresh_meal_selections_after_shopping_change(db, recipe_ids)
     db.commit()
     return jsonify({"ok": True, "deleted": len(ids)})
@@ -2560,12 +3338,13 @@ def shopping_price():
         return jsonify({"ok": False, "error": "Missing price"}), 400
     amount = _to_price(data.get("price"))
     db = get_db()
+    owner = data_owner_id()
     if not ids:
         return jsonify({"ok": True, "updated": 0})
     if amount is None:
         db.executemany(
-            "UPDATE shopping_items SET price = ? WHERE id = ?",
-            [(None, i) for i in ids],
+            "UPDATE shopping_items SET price = ? WHERE id = ? AND user_id IS ?",
+            [(None, i, owner) for i in ids],
         )
         db.commit()
         return jsonify({"ok": True, "updated": len(ids)})
@@ -2576,8 +3355,9 @@ def shopping_price():
     # Setting a price means the item's been picked up at the shelf — tick it off
     # as well so the shopper doesn't have to check it again.
     db.executemany(
-        "UPDATE shopping_items SET price = ?, checked = 1 WHERE id = ?",
-        [(per, i) for i in ids],
+        "UPDATE shopping_items SET price = ?, checked = 1"
+        " WHERE id = ? AND user_id IS ?",
+        [(per, i, owner) for i in ids],
     )
     db.commit()
     return jsonify({"ok": True, "updated": len(ids)})
@@ -2599,9 +3379,9 @@ def shopping_add():
     db = get_db()
     db.execute(
         """INSERT INTO shopping_items
-           (name, qty, unit, checked, category, source_recipe_id, price, barcode)
-           VALUES (?, ?, ?, 0, ?, NULL, ?, ?)""",
-        (name, qty, unit, infer_category(name), price, barcode),
+           (name, qty, unit, checked, category, source_recipe_id, price, barcode, user_id)
+           VALUES (?, ?, ?, 0, ?, NULL, ?, ?, ?)""",
+        (name, qty, unit, infer_category(name), price, barcode, data_owner_id()),
     )
     db.commit()
     return jsonify({"ok": True})
@@ -2610,14 +3390,15 @@ def shopping_add():
 @app.route("/api/shopping/clear-checked", methods=["POST"])
 def shopping_clear_checked():
     db = get_db()
+    owner = data_owner_id()
     rows = db.execute(
-        "SELECT * FROM shopping_items WHERE checked = 1"
+        "SELECT * FROM shopping_items WHERE checked = 1 AND user_id IS ?", (owner,)
     ).fetchall()
     recipe_ids = {
         r["source_recipe_id"] for r in rows if r["source_recipe_id"] is not None
     }
-    _snapshot_history(db, rows)
-    db.execute("DELETE FROM shopping_items WHERE checked = 1")
+    _snapshot_history(db, rows, owner=owner)
+    db.execute("DELETE FROM shopping_items WHERE checked = 1 AND user_id IS ?", (owner,))
     _refresh_meal_selections_after_shopping_change(db, recipe_ids)
     db.commit()
     return jsonify({"ok": True})
@@ -2626,12 +3407,15 @@ def shopping_clear_checked():
 @app.route("/api/shopping/clear-all", methods=["POST"])
 def shopping_clear_all():
     db = get_db()
-    rows = db.execute("SELECT * FROM shopping_items").fetchall()
+    owner = data_owner_id()
+    rows = db.execute(
+        "SELECT * FROM shopping_items WHERE user_id IS ?", (owner,)
+    ).fetchall()
     recipe_ids = {
         r["source_recipe_id"] for r in rows if r["source_recipe_id"] is not None
     }
-    _snapshot_history(db, rows)
-    db.execute("DELETE FROM shopping_items")
+    _snapshot_history(db, rows, owner=owner)
+    db.execute("DELETE FROM shopping_items WHERE user_id IS ?", (owner,))
     _refresh_meal_selections_after_shopping_change(db, recipe_ids)
     db.commit()
     return jsonify({"ok": True})
@@ -2659,10 +3443,27 @@ def history():
 
 @app.route("/settings")
 def settings():
+    db = get_db()
+    user = current_user()
+    if user is not None:
+        owner_clause, owner_params = "owner_id = ?", (user["id"],)
+    elif legacy_session_active():
+        owner_clause, owner_params = "owner_id IS NULL", ()
+    else:
+        owner_clause, owner_params = "1=0", ()
+    my_recipes = [dict(r) for r in db.execute(
+        "SELECT r.id, r.title, r.visibility, c.name AS category_name"
+        " FROM recipes r LEFT JOIN categories c ON c.id = r.category_id"
+        f" WHERE {owner_clause}"
+        " ORDER BY r.title COLLATE NOCASE",
+        owner_params,
+    ).fetchall()]
     return render_template(
         "settings.html",
         themes=SHOP_THEME_PRESETS,
         currencies=SHOP_CURRENCIES,
+        my_recipes=my_recipes,
+        google_enabled=google_configured(),
     )
 
 
@@ -2672,8 +3473,10 @@ def planner():
         "SELECT m.id, m.name, m.recipe_id, m.week, m.position,"
         " r.title AS recipe_title"
         " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
+        " WHERE m.user_id IS ?"
         " ORDER BY CASE WHEN m.week IS NULL THEN 1 ELSE 0 END,"
-        " m.week, m.position, m.id"
+        " m.week, m.position, m.id",
+        (data_owner_id(),),
     ).fetchall()
     return render_template("planner.html", meals=[dict(r) for r in rows])
 
@@ -2697,11 +3500,12 @@ def api_meals():
             except (TypeError, ValueError):
                 return jsonify({"ok": False, "error": "Invalid recipe."}), 400
             recipe = get_recipe(recipe_id)
-            if recipe is None:
+            if recipe is None or not can_view_recipe(recipe):
                 return jsonify({"ok": False, "error": "Recipe not found"}), 404
             existing = db.execute(
-                "SELECT id FROM meals WHERE recipe_id = ? ORDER BY id LIMIT 1",
-                (recipe_id,),
+                "SELECT id FROM meals WHERE recipe_id = ? AND user_id IS ?"
+                " ORDER BY id LIMIT 1",
+                (recipe_id, data_owner_id()),
             ).fetchone()
             has_selection = "ingredients" in data
             selection = (_selection_from_payload(recipe, data.get("ingredients"))
@@ -2716,10 +3520,10 @@ def api_meals():
                 return jsonify({"ok": True, "meal": api_meal(existing["id"]),
                                 "already": True})
             cur = db.execute(
-                "INSERT INTO meals (name, recipe_id, week, position, ingredients)"
-                " VALUES (?, ?, NULL, ?, ?)",
+                "INSERT INTO meals (name, recipe_id, week, position, ingredients, user_id)"
+                " VALUES (?, ?, NULL, ?, ?, ?)",
                 (recipe["title"], recipe_id, _next_meal_position(db, None),
-                 selection),
+                 selection, data_owner_id()),
             )
             db.commit()
             return jsonify({"ok": True, "meal": api_meal(cur.lastrowid)})
@@ -2727,23 +3531,26 @@ def api_meals():
         if not name:
             return jsonify({"ok": False, "error": "Meal name is required."}), 400
         cur = db.execute(
-            "INSERT INTO meals (name, recipe_id, week, position)"
-            " VALUES (?, NULL, NULL, ?)",
-            (name, _next_meal_position(db, None)),
+            "INSERT INTO meals (name, recipe_id, week, position, user_id)"
+            " VALUES (?, NULL, NULL, ?, ?)",
+            (name, _next_meal_position(db, None), data_owner_id()),
         )
         db.commit()
         return jsonify({"ok": True, "meal": api_meal(cur.lastrowid)})
     rows = db.execute(
         MEAL_WEEK_SELECT
-        + " ORDER BY CASE WHEN m.week IS NULL THEN 1 ELSE 0 END,"
-        " m.week, m.position, m.id"
+        + " WHERE m.user_id IS ?"
+        " ORDER BY CASE WHEN m.week IS NULL THEN 1 ELSE 0 END,"
+        " m.week, m.position, m.id",
+        (data_owner_id(),),
     ).fetchall()
     return jsonify([dict(r) for r in rows])
 
 
 def api_meal(meal_id):
     row = get_db().execute(
-        MEAL_WEEK_SELECT + " WHERE m.id = ?", (meal_id,)
+        MEAL_WEEK_SELECT + " WHERE m.id = ? AND m.user_id IS ?",
+        (meal_id, data_owner_id()),
     ).fetchone()
     return dict(row) if row is not None else None
 
@@ -2752,7 +3559,8 @@ def api_meal(meal_id):
 def api_meal_move(meal_id):
     db = get_db()
     meal = db.execute(
-        "SELECT id, recipe_id, week FROM meals WHERE id = ?", (meal_id,)
+        "SELECT id, recipe_id, week FROM meals WHERE id = ? AND user_id IS ?",
+        (meal_id, data_owner_id()),
     ).fetchone()
     if meal is None:
         return jsonify({"ok": False, "error": "Meal not found"}), 404
@@ -2770,9 +3578,9 @@ def api_meal_move(meal_id):
 
     target_ids = [
         r["id"] for r in db.execute(
-            "SELECT id FROM meals WHERE week IS ? AND id != ?"
+            "SELECT id FROM meals WHERE week IS ? AND user_id IS ? AND id != ?"
             " ORDER BY position, id",
-            (week, meal_id),
+            (week, data_owner_id(), meal_id),
         )
     ]
     raw_pos = data.get("position")
@@ -2801,8 +3609,10 @@ def api_meal_move(meal_id):
 @app.route("/api/meals/<int:meal_id>", methods=["DELETE"])
 def api_meal_delete(meal_id):
     db = get_db()
+    owner = data_owner_id()
     meal = db.execute(
-        "SELECT id, recipe_id, week FROM meals WHERE id = ?", (meal_id,)
+        "SELECT id, recipe_id, week FROM meals WHERE id = ? AND user_id IS ?",
+        (meal_id, owner),
     ).fetchone()
     if meal is None:
         return jsonify({"ok": False, "error": "Meal not found"}), 404
@@ -2810,15 +3620,16 @@ def api_meal_delete(meal_id):
     _renumber_meals(db, meal["week"])
     if meal["recipe_id"] is not None:
         remaining = db.execute(
-            "SELECT COUNT(*) AS n FROM meals WHERE recipe_id = ?",
-            (meal["recipe_id"],),
+            "SELECT COUNT(*) AS n FROM meals WHERE recipe_id = ? AND user_id IS ?",
+            (meal["recipe_id"], owner),
         ).fetchone()["n"]
         if not remaining:
             # Keep the shopping items, but move them back to the unassigned
             # group now that the recipe is no longer planned in a week.
             db.execute(
-                "UPDATE shopping_items SET week = NULL WHERE source_recipe_id = ?",
-                (meal["recipe_id"],),
+                "UPDATE shopping_items SET week = NULL"
+                " WHERE source_recipe_id = ? AND user_id IS ?",
+                (meal["recipe_id"], owner),
             )
     db.commit()
     return jsonify({"ok": True})
@@ -2834,7 +3645,7 @@ def _to_price(v):
     return round(p, 2) if p >= 0 else None
 
 
-def _snapshot_history(db, rows):
+def _snapshot_history(db, rows, owner=None):
     """Save a cleared trip's priced items into shopping_history.
 
     Only products with a real (>0) price are recorded — items without a
@@ -2865,8 +3676,8 @@ def _snapshot_history(db, rows):
     if not items:
         return
     db.execute(
-        "INSERT INTO shopping_history (total, items) VALUES (?, ?)",
-        (round(total, 2), json.dumps(items, ensure_ascii=False)),
+        "INSERT INTO shopping_history (total, items, user_id) VALUES (?, ?, ?)",
+        (round(total, 2), json.dumps(items, ensure_ascii=False), owner),
     )
 
 
@@ -2875,7 +3686,9 @@ def api_history():
     db = get_db()
     raw = db.execute(
         "SELECT id, created_at, total, items FROM shopping_history"
-        " ORDER BY created_at DESC, id DESC"
+        " WHERE user_id IS ?"
+        " ORDER BY created_at DESC, id DESC",
+        (data_owner_id(),),
     ).fetchall()
     out = []
     for r in raw:
@@ -2897,7 +3710,7 @@ def api_history():
 @app.route("/api/history/clear", methods=["POST"])
 def api_history_clear():
     db = get_db()
-    db.execute("DELETE FROM shopping_history")
+    db.execute("DELETE FROM shopping_history WHERE user_id IS ?", (data_owner_id(),))
     db.commit()
     return jsonify({"ok": True})
 
@@ -3020,6 +3833,201 @@ def service_worker():
     )
 
 
+def _admin_api_guard():
+    if not is_admin():
+        return jsonify({"ok": False, "error": "Admin access required."}), 403
+    return None
+
+
+@app.route("/admin")
+def admin_page():
+    if not is_admin():
+        return render_template("404.html"), 404
+    return render_template("admin.html")
+
+
+@app.route("/api/admin/overview")
+def api_admin_overview():
+    guard = _admin_api_guard()
+    if guard:
+        return guard
+    db = get_db()
+    stats = {
+        "users": db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"],
+        "active_users": db.execute(
+            "SELECT COUNT(*) AS n FROM users WHERE is_active = 1"
+        ).fetchone()["n"],
+        "admins": db.execute(
+            "SELECT COUNT(*) AS n FROM users WHERE role = 'admin'"
+        ).fetchone()["n"],
+        "recipes": db.execute("SELECT COUNT(*) AS n FROM recipes").fetchone()["n"],
+        "private_recipes": db.execute(
+            "SELECT COUNT(*) AS n FROM recipes WHERE visibility = 'private'"
+        ).fetchone()["n"],
+        "open_reports": db.execute(
+            "SELECT COUNT(*) AS n FROM content_reports WHERE status = 'open'"
+        ).fetchone()["n"],
+    }
+    users = [dict(r) for r in db.execute(
+        "SELECT u.id, u.email, u.name, u.role, u.is_active, u.google_sub IS NOT NULL"
+        " AS google_linked, u.created_at, u.last_login_at,"
+        " (SELECT COUNT(*) FROM recipes r WHERE r.owner_id = u.id) AS recipe_count"
+        " FROM users u ORDER BY u.created_at DESC, u.id DESC"
+    ).fetchall()]
+    recent = [dict(r) for r in db.execute(
+        "SELECT r.id, r.title, r.visibility, r.owner_id, r.created_at,"
+        " u.email AS owner_email, c.name AS category_name"
+        " FROM recipes r LEFT JOIN users u ON u.id = r.owner_id"
+        " LEFT JOIN categories c ON c.id = r.category_id"
+        " ORDER BY r.created_at DESC, r.id DESC LIMIT 40"
+    ).fetchall()]
+    reports = [dict(r) for r in db.execute(
+        "SELECT cr.*, u.email AS reporter_email, r.title AS recipe_title"
+        " FROM content_reports cr"
+        " LEFT JOIN users u ON u.id = cr.user_id"
+        " LEFT JOIN recipes r ON r.id = cr.recipe_id"
+        " ORDER BY CASE WHEN cr.status = 'open' THEN 0 ELSE 1 END,"
+        " cr.created_at DESC, cr.id DESC LIMIT 100"
+    ).fetchall()]
+    settings = {
+        "public_url": get_setting("public_url"),
+        "google_client_id": get_setting("google_client_id"),
+        "google_client_secret_set": bool(get_setting("google_client_secret")),
+        "smtp_host": get_setting("smtp_host"),
+        "smtp_port": get_setting("smtp_port"),
+        "smtp_user": get_setting("smtp_user"),
+        "smtp_password_set": bool(get_setting("smtp_password")),
+        "smtp_from": get_setting("smtp_from"),
+        "resend_api_key_set": bool(get_setting("resend_api_key")),
+        "allow_registration": registration_enabled(),
+    }
+    return jsonify({"stats": stats, "users": users, "recent_recipes": recent,
+                    "reports": reports, "settings": settings,
+                    "google_enabled": google_configured(),
+                    "mail_configured": mail_configured()})
+
+
+@app.route("/api/admin/settings", methods=["POST"])
+def api_admin_settings():
+    guard = _admin_api_guard()
+    if guard:
+        return guard
+    data = request.get_json(silent=True) or request.form
+    keys = ("public_url", "google_client_id", "google_client_secret",
+            "smtp_host", "smtp_port", "smtp_user", "smtp_password",
+            "smtp_from", "resend_api_key")
+    for key in keys:
+        if key not in data:
+            continue
+        val = str(data.get(key) or "").strip()
+        if key in ("google_client_secret", "smtp_password", "resend_api_key") and val == "":
+            # Blank secret means leave unchanged; a clear flag removes it.
+            if data.get(f"clear_{key}"):
+                set_setting(key, "")
+            continue
+        set_setting(key, val[:500])
+    if "allow_registration" in data:
+        val = data.get("allow_registration")
+        on = str(val).strip().lower() in ("1", "true", "yes", "on") if not isinstance(val, bool) else val
+        set_setting("allow_registration", "1" if on else "0")
+    get_db().commit()
+    return jsonify({"ok": True, "google_enabled": google_configured(),
+                    "mail_configured": mail_configured()})
+
+
+@app.route("/api/admin/users/<int:user_id>/action", methods=["POST"])
+def api_admin_user_action(user_id):
+    guard = _admin_api_guard()
+    if guard:
+        return guard
+    db = get_db()
+    user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if user is None:
+        return jsonify({"ok": False, "error": "User not found."}), 404
+    data = request.get_json(silent=True) or request.form
+    action = str(data.get("action") or "").strip().lower()
+    me = current_user()
+    if action == "activate":
+        db.execute("UPDATE users SET is_active = 1 WHERE id = ?", (user_id,))
+    elif action == "deactivate":
+        if me and me["id"] == user_id:
+            return jsonify({"ok": False, "error": "You can't deactivate yourself."}), 400
+        db.execute("UPDATE users SET is_active = 0, token_version = token_version + 1"
+                   " WHERE id = ?", (user_id,))
+    elif action == "make_admin":
+        db.execute("UPDATE users SET role = 'admin' WHERE id = ?", (user_id,))
+    elif action == "remove_admin":
+        if me and me["id"] == user_id:
+            return jsonify({"ok": False, "error": "You can't remove your own admin role."}), 400
+        db.execute("UPDATE users SET role = 'user' WHERE id = ?", (user_id,))
+    elif action == "delete":
+        if me and me["id"] == user_id:
+            return jsonify({"ok": False, "error": "You can't delete yourself."}), 400
+        # Recipes stay in the global collection without an owner; personal data goes.
+        db.execute("UPDATE recipes SET owner_id = NULL WHERE owner_id = ?", (user_id,))
+        db.execute("DELETE FROM shopping_items WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM meals WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM shopping_history WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM content_reports WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    elif action == "reset_link":
+        token = _create_password_reset(db, user_id)
+        link = _reset_link_for(token)
+        db.commit()
+        return jsonify({"ok": True, "link": link})
+    else:
+        return jsonify({"ok": False, "error": "Unknown action."}), 400
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/reports/<int:report_id>/resolve", methods=["POST"])
+def api_admin_report_resolve(report_id):
+    guard = _admin_api_guard()
+    if guard:
+        return guard
+    db = get_db()
+    db.execute(
+        "UPDATE content_reports SET status = 'resolved', resolved_at = datetime('now')"
+        " WHERE id = ?", (report_id,)
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/reports/<int:report_id>/delete", methods=["POST"])
+def api_admin_report_delete(report_id):
+    guard = _admin_api_guard()
+    if guard:
+        return guard
+    db = get_db()
+    db.execute("DELETE FROM content_reports WHERE id = ?", (report_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/report", methods=["POST"])
+def api_report():
+    data = request.get_json(silent=True) or request.form
+    message = str(data.get("message") or "").strip()[:2000]
+    recipe_id = data.get("recipe_id")
+    try:
+        recipe_id = int(recipe_id) if recipe_id not in (None, "") else None
+    except (TypeError, ValueError):
+        recipe_id = None
+    if not message:
+        return jsonify({"ok": False, "error": "Tell us what the issue is."}), 400
+    user = current_user()
+    db = get_db()
+    db.execute(
+        "INSERT INTO content_reports (user_id, recipe_id, message) VALUES (?, ?, ?)",
+        (user["id"] if user else None, recipe_id, message),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
 @app.after_request
 def no_cache(response):
     if request.path.startswith("/uploads/"):
@@ -3067,8 +4075,13 @@ def fmt_qty(value):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.60", "categories": fetch_categories(),
+    user = current_user()
+    return {"app_version": "1.14.0", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
+            "current_user": user,
+            "account": account_payload(user),
+            "is_admin": is_admin(),
+            "legacy_session": legacy_session_active(),
             "today": date.today().strftime("%d %b %Y")}
 
 

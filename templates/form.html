@@ -95,6 +95,16 @@
       <textarea id="notes" name="notes" rows="4" placeholder="Anything worth remembering — one note per line.">{{ recipe.notes if recipe else '' }}</textarea>
     </div>
 
+    {% set vis = (recipe.visibility if recipe and recipe.visibility else ('private' if current_user else 'public')) %}
+    <div class="field">
+      <label for="visibility">Who can see this recipe?</label>
+      <select id="visibility" name="visibility">
+        <option value="private" {{ 'selected' if vis == 'private' }}>🔒 Private — only me</option>
+        <option value="public" {{ 'selected' if vis == 'public' }}>🌍 Public — share in the global cookbook</option>
+      </select>
+      <p class="ing-hint">You can change this later on the recipe page or in Settings → Sharing &amp; privacy.</p>
+    </div>
+
     <div class="form-actions">
       <button class="btn btn-primary" type="submit">{{ 'Save changes' if recipe else 'Add recipe' }}</button>
       <a class="btn btn-ghost" href="{{ url_for('index') }}" data-link>Cancel</a>

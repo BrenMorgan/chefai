@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17161a">
+  <meta name="description" content="Chefai — a private recipe box, shopping list and meal planner with a shared community cookbook.">
+  <title>Chefai · Your recipes, sorted</title>
+  <link rel="icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ app_version }}">
+</head>
+<body class="landing-body">
+  <header class="landing-nav">
+    <a class="landing-brand" href="{{ url_for('index') }}">
+      <span class="login-mark small">🛒</span>
+      <span>Chefai</span>
+    </a>
+    <nav class="landing-nav-actions">
+      <a class="btn btn-ghost" href="{{ url_for('login') }}">Sign in</a>
+      {% if registration_open %}
+      <a class="btn btn-primary" href="{{ url_for('register') }}">Create account</a>
+      {% endif %}
+    </nav>
+  </header>
+
+  <main class="landing-main">
+    <section class="landing-hero">
+      <div class="landing-hero-copy">
+        <span class="landing-kicker">Recipes · Shopping · Meal planning</span>
+        <h1>Your kitchen,<br>beautifully organised.</h1>
+        <p class="landing-lead">
+          Keep your own private recipe box, plan the week, turn recipes into a
+          sorted shopping list, and share the dishes you love with everyone.
+        </p>
+        <div class="landing-cta">
+          {% if registration_open %}
+          <a class="btn btn-primary landing-btn" href="{{ url_for('register') }}">Get started free</a>
+          {% endif %}
+          <a class="btn btn-ghost landing-btn" href="{{ url_for('login') }}">I already have an account</a>
+        </div>
+        {% if google_enabled %}
+        <p class="landing-note">Google sign-in is available on the sign-in page.</p>
+        {% endif %}
+      </div>
+      <div class="landing-hero-art" aria-hidden="true">
+        <div class="landing-float card">
+          <span class="landing-float-emoji">🍝</span>
+          <div>
+            <strong>Weeknight pasta</strong>
+            <small>25 min · 4 servings</small>
+          </div>
+        </div>
+        <div class="landing-float card offset">
+          <span class="landing-float-emoji">🛒</span>
+          <div>
+            <strong>{{ public_count }} shared recipes</strong>
+            <small>Sorted by aisle, ready to shop</small>
+          </div>
+        </div>
+        <div class="landing-float card offset2">
+          <span class="landing-float-emoji">📅</span>
+          <div>
+            <strong>4-week planner</strong>
+            <small>Drag meals into your week</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-features">
+      <div class="card landing-feature">
+        <span class="landing-feature-icon">🔒</span>
+        <h2>Private by default</h2>
+        <p>Your own recipes and shopping list stay private to your account. Share a recipe when you want to — keep it to yourself when you don't.</p>
+      </div>
+      <div class="card landing-feature">
+        <span class="landing-feature-icon">🌍</span>
+        <h2>Shared cookbook</h2>
+        <p>Publish your favourites to the community collection, or browse what everyone else is cooking.</p>
+      </div>
+      <div class="card landing-feature">
+        <span class="landing-feature-icon">⚡</span>
+        <h2>Shop smarter</h2>
+        <p>Add a recipe's ingredients in one tap, group them by supermarket aisle, track prices and see your spending history.</p>
+      </div>
+    </section>
+
+    {% if previews %}
+    <section class="landing-preview">
+      <div class="landing-section-head">
+        <h2>Fresh from the shared cookbook</h2>
+        <span class="ing-hint">{{ public_count }} public recipes and counting</span>
+      </div>
+      <div class="landing-preview-grid">
+        {% for r in previews %}
+        <a class="card landing-recipe" href="{{ url_for('login', next=url_for('recipe_detail', recipe_id=r.id)) }}">
+          {% if r.image %}
+          <div class="landing-recipe-img"><img src="{{ url_for('uploads', filename=r.image) }}" alt="{{ r.title }}" loading="lazy"></div>
+          {% else %}
+          <div class="landing-recipe-img placeholder">{{ r.category_emoji or '🍽' }}</div>
+          {% endif %}
+          <div class="landing-recipe-body">
+            <span class="chip chip-tag">{{ r.category_emoji }} {{ r.category_name or 'Recipe' }}</span>
+            <h3>{{ r.title }}</h3>
+            <small>⏱ {{ (r.prep_time or 0) + (r.cook_time or 0) }} min · 🐔 {{ r.servings }}</small>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="landing-band card">
+      <div>
+        <h2>Ready to get cooking?</h2>
+        <p>Create your account in under a minute — or sign in with the shared household password if you already use it.</p>
+      </div>
+      <div class="landing-cta">
+        {% if registration_open %}
+        <a class="btn btn-primary landing-btn" href="{{ url_for('register') }}">Create your account</a>
+        {% endif %}
+        <a class="btn btn-ghost landing-btn" href="{{ url_for('login') }}">Sign in</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="landing-footer">
+    <span>© {{ today }} Chefai</span>
+    <span>Private recipe box · shared cookbook · smarter shopping</span>
+  </footer>
+</body>
+</html>

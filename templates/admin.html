@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<nav class="crumbs">
+  <a href="{{ url_for('index') }}" data-link>← Recipes</a>
+</nav>
+
+<div class="admin-head">
+  <div>
+    <h1 class="admin-title">🛡 Admin dashboard</h1>
+    <p class="ing-hint">Manage people, shared content and site settings.</p>
+  </div>
+  <button class="btn btn-ghost btn-sm" id="admin-refresh" type="button">↻ Refresh</button>
+</div>
+
+<div class="admin-stats" id="admin-stats">
+  <div class="card admin-stat"><span>…</span><small>Loading</small></div>
+</div>
+
+<div id="admin-flash" class="notice" hidden></div>
+
+<section class="card admin-section">
+  <h2 class="planner-title">👥 Users</h2>
+  <div class="admin-table-wrap">
+    <table class="admin-table" id="admin-users">
+      <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Recipes</th><th>Last login</th><th>Actions</th></tr></thead>
+      <tbody><tr><td colspan="6" class="ing-hint">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card admin-section">
+  <h2 class="planner-title">🚩 Reports</h2>
+  <div id="admin-reports"><p class="ing-hint">Loading…</p></div>
+</section>
+
+<section class="card admin-section">
+  <h2 class="planner-title">🍽 Recent recipes</h2>
+  <div class="admin-table-wrap">
+    <table class="admin-table" id="admin-recipes">
+      <thead><tr><th>Recipe</th><th>Owner</th><th>Visibility</th><th>Created</th><th>Actions</th></tr></thead>
+      <tbody><tr><td colspan="5" class="ing-hint">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card admin-section">
+  <h2 class="planner-title">⚙ Site &amp; login settings</h2>
+  <p class="ing-hint">Environment variables (e.g. <code>GOOGLE_CLIENT_ID</code>, <code>RECIPES_SMTP_HOST</code>, <code>RESEND_API_KEY</code>) override what you enter here. Redirect URI for Google: <code id="admin-google-redirect">…</code></p>
+  <form id="admin-settings-form" class="admin-settings">
+    <div class="grid2">
+      <label class="field"><span>Public URL</span>
+        <input id="s-public_url" type="url" placeholder="https://shop.example.com"></label>
+      <label class="field"><span>Registration</span>
+        <select id="s-allow_registration">
+          <option value="1">Open — anyone can register</option>
+          <option value="0">Closed — admin creates accounts</option>
+        </select></label>
+    </div>
+    <h3>Google sign-in</h3>
+    <div class="grid2">
+      <label class="field"><span>Google client ID</span>
+        <input id="s-google_client_id" type="text" autocomplete="off"></label>
+      <label class="field"><span>Google client secret <small id="s-google_secret_state"></small></span>
+        <input id="s-google_client_secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
+    </div>
+    <h3>Password reset email</h3>
+    <p class="ing-hint">Configure either Resend (simplest) or an SMTP server. Leave secret fields blank to keep the saved value.</p>
+    <div class="grid2">
+      <label class="field"><span>Resend API key <small id="s-resend_state"></small></span>
+        <input id="s-resend_api_key" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
+      <label class="field"><span>From address</span>
+        <input id="s-smtp_from" type="text" placeholder="Chefai <noreply@example.com>"></label>
+      <label class="field"><span>SMTP host</span>
+        <input id="s-smtp_host" type="text" placeholder="smtp.example.com"></label>
+      <label class="field"><span>SMTP port</span>
+        <input id="s-smtp_port" type="text" placeholder="587"></label>
+      <label class="field"><span>SMTP username</span>
+        <input id="s-smtp_user" type="text" autocomplete="off"></label>
+      <label class="field"><span>SMTP password <small id="s-smtp_state"></small></span>
+        <input id="s-smtp_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Save settings</button>
+    </div>
+  </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='admin.js') }}?v={{ app_version }}"></script>
+{% endblock %}

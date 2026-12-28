@@ -7,18 +7,51 @@
   <meta name="robots" content="noindex">
   <title>Sign in · Chefai</title>
   <link rel="icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ app_version }}">
 </head>
 <body class="login-body">
-  <form class="login-card card" method="post" action="{{ url_for('login') }}">
-    <input type="hidden" name="next" value="{{ next }}">
-    <div class="login-mark">🛒</div>
-    <h1>Chefai</h1>
-    <p class="login-sub">Enter the shared password to continue.</p>
+  <div class="login-card card">
+    <a class="login-brand" href="{{ url_for('index') }}">
+      <div class="login-mark">🛒</div>
+      <h1>Chefai</h1>
+    </a>
+    <p class="login-sub">Sign in to your recipe box.</p>
     {% if error %}<div class="alert">{{ error }}</div>{% endif %}
-    <input class="login-input" type="password" name="password" placeholder="Password"
-           autocomplete="current-password" required autofocus>
-    <button class="btn btn-primary login-btn" type="submit">Unlock</button>
-  </form>
+    {% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+
+    <form method="post" action="{{ url_for('login') }}" class="auth-form">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label class="field-label" for="email">Email</label>
+      <input class="login-input" id="email" type="email" name="email" value="{{ email }}"
+             placeholder="you@example.com" autocomplete="email">
+      <label class="field-label" for="password">Password</label>
+      <input class="login-input" id="password" type="password" name="password"
+             placeholder="Password" autocomplete="current-password" required autofocus>
+      <button class="btn btn-primary login-btn" type="submit">Sign in</button>
+    </form>
+
+    <div class="auth-links">
+      <a href="{{ url_for('forgot_password') }}">Forgot password?</a>
+      {% if registration_open %}<a href="{{ url_for('register', next=next) }}">Create an account</a>{% endif %}
+    </div>
+
+    {% if google_enabled %}
+    <div class="auth-divider"><span>or</span></div>
+    <a class="btn btn-google login-btn" href="{{ url_for('google_login', next=next) }}">Continue with Google</a>
+    {% endif %}
+
+    {% if auth_enabled %}
+    <details class="legacy-login">
+      <summary>Shared household password</summary>
+      <form method="post" action="{{ url_for('login') }}" class="auth-form">
+        <input type="hidden" name="next" value="{{ next }}">
+        <p class="ing-hint">Chefai's household shared login — no email needed.</p>
+        <input class="login-input" type="password" name="password" placeholder="Shared password"
+               autocomplete="current-password">
+        <button class="btn btn-ghost login-btn" type="submit">Unlock</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
 </body>
 </html>

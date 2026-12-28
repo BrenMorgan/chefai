@@ -57,7 +57,9 @@
       <a href="{{ url_for('planner') }}" class="{{ 'active' if request.endpoint == 'planner' }}" data-link>Meal Plan</a>
       <a href="{{ url_for('options') }}" class="{{ 'active' if request.endpoint == 'options' }}" data-link>Supermarket</a>
       <a href="{{ url_for('settings') }}" class="{{ 'active' if request.endpoint == 'settings' }}" data-link>Settings</a>
-      {% if auth_enabled %}<a href="{{ url_for('logout') }}">Log out</a>{% endif %}
+      {% if is_admin %}<a href="{{ url_for('admin_page') }}" class="{{ 'active' if request.endpoint == 'admin_page' }}">🛡 Admin</a>{% endif %}
+      {% if account %}<span class="topmenu-account">{{ account.email }}</span>{% elif legacy_session %}<span class="topmenu-account">Shared login</span>{% endif %}
+      <a href="{{ url_for('logout') }}">Log out</a>
     </div>
   </header>
 
