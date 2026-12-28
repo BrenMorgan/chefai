@@ -618,6 +618,158 @@ if (document.getElementById('recipes')) {
     return a;
   }
 
+  const AZ_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  let azEl = null, azBubble = null, azBubbleTimer = null, azDragId = null;
+  let azTargets = new Map();
+  let azCurLetter = '';
+
+  function recipeLetter(title) {
+    // Mirror the server's recipe_sort_key: fold accents, then take the first a-z.
+    const folded = String(title || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const m = folded.match(/[a-z]/);
+    return m ? m[0].toUpperCase() : '#';
+  }
+
+  function scrollToAz(letter, smooth) {
+    const target = azTargets.get(letter);
+    if (!target) return false;
+    const bar = document.querySelector('.topbar');
+    const offset = (bar ? bar.getBoundingClientRect().height : 0) + 10;
+    const y = target.getBoundingClientRect().top + window.scrollY - offset;
+    window.scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
+    return true;
+  }
+
+  function showAzBubble(letter, x, y) {
+    if (!azBubble) {
+      azBubble = el('div', 'az-bubble');
+      azBubble.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(azBubble);
+    }
+    clearTimeout(azBubbleTimer);
+    azBubble.textContent = letter;
+    const size = 54;
+    // Float the enlarged letter just above the finger (left of the sidebar).
+    const left = Math.max(8, Math.min(x - 68, window.innerWidth - size - 8));
+    const top = Math.max(8, y - size - 46);
+    azBubble.style.left = left + 'px';
+    azBubble.style.top = top + 'px';
+    azBubble.classList.add('show');
+  }
+
+  function hideAzBubbleLater() {
+    clearTimeout(azBubbleTimer);
+    azBubbleTimer = setTimeout(() => {
+      if (azBubble) azBubble.classList.remove('show');
+    }, 350);
+  }
+
+  function setAzActive(letter) {
+    if (azCurLetter === letter) return;
+    azCurLetter = letter;
+    if (azEl) {
+      azEl.querySelectorAll('.az-letter').forEach((b) => {
+        b.classList.toggle('on', b.dataset.letter === letter);
+      });
+    }
+  }
+
+  function ensureAzIndex() {
+    if (azEl) return azEl;
+    azEl = el('nav', 'az-index');
+    azEl.setAttribute('aria-label', 'Jump to letter A to Z');
+    const mk = (letter) => {
+      const b = el('button', 'az-letter' + (letter === '#' ? ' az-hash' : ''), letter);
+      b.type = 'button';
+      b.dataset.letter = letter;
+      b.setAttribute('aria-label', letter === '#' ? 'Jump to other recipes' : 'Jump to ' + letter);
+      b.addEventListener('click', (e) => {
+        if (e.detail === 0) {  // keyboard activation (pointer taps handled on pointerdown)
+          setAzActive(letter);
+          scrollToAz(letter, true);
+          showAzBubbleAtButton(b, letter);
+        }
+      });
+      return b;
+    };
+    AZ_LETTERS.forEach((letter) => azEl.appendChild(mk(letter)));
+    const hashBtn = mk('#');
+    hashBtn.hidden = true;
+    azEl.appendChild(hashBtn);
+    document.body.appendChild(azEl);
+
+    function showAzBubbleAtButton(btn, letter) {
+      const r = btn.getBoundingClientRect();
+      showAzBubble(letter, r.left, r.top + r.height / 2);
+      hideAzBubbleLater();
+    }
+
+    function letterAt(y) {
+      const btns = Array.from(azEl.querySelectorAll('.az-letter')).filter((b) => !b.hidden);
+      for (const b of btns) {
+        if (y <= b.getBoundingClientRect().bottom) return b.dataset.letter;
+      }
+      return btns.length ? btns[btns.length - 1].dataset.letter : null;
+    }
+
+    function scrub(e) {
+      const letter = letterAt(e.clientY);
+      if (!letter) return;
+      setAzActive(letter);
+      showAzBubble(letter, e.clientX, e.clientY);
+      if (azTargets.has(letter)) scrollToAz(letter, false);
+    }
+
+    azEl.addEventListener('pointerdown', (e) => {
+      if (e.button != null && e.button !== 0) return;
+      e.preventDefault();
+      azDragId = e.pointerId;
+      try { azEl.setPointerCapture(e.pointerId); } catch (err) {}
+      azEl.classList.add('dragging');
+      scrub(e);
+    });
+    azEl.addEventListener('pointermove', (e) => {
+      if (azDragId !== e.pointerId) return;
+      e.preventDefault();
+      scrub(e);
+    });
+    function endDrag(e) {
+      if (azDragId !== e.pointerId) return;
+      azDragId = null;
+      azEl.classList.remove('dragging');
+      try { azEl.releasePointerCapture(e.pointerId); } catch (err) {}
+      hideAzBubbleLater();
+    }
+    azEl.addEventListener('pointerup', endDrag);
+    azEl.addEventListener('pointercancel', endDrag);
+    return azEl;
+  }
+
+  function renderAzIndex(targets) {
+    const hasRows = targets && targets.size > 0;
+    if (!hasRows) {
+      if (azEl) azEl.hidden = true;
+      if (azBubble) azBubble.classList.remove('show');
+      azTargets = new Map();
+      azCurLetter = '';
+      document.body.classList.remove('az-active');
+      return;
+    }
+    ensureAzIndex();
+    azTargets = targets;
+    azEl.hidden = false;
+    document.body.classList.add('az-active');
+    azEl.querySelectorAll('.az-letter').forEach((b) => {
+      const letter = b.dataset.letter;
+      const has = targets.has(letter);
+      b.hidden = letter === '#' && !has;
+      b.classList.toggle('has', has);
+      b.classList.toggle('off', !has);
+      b.classList.toggle('on', has && letter === azCurLetter);
+      b.setAttribute('aria-disabled', has ? 'false' : 'true');
+    });
+  }
+
   function load() {
     const params = new URLSearchParams();
     if (state.q) params.set('q', state.q);
@@ -631,20 +783,31 @@ if (document.getElementById('recipes')) {
         cardsEl.innerHTML = '';
         countEl.textContent = rows.length === 1 ? '1 recipe' : `${rows.length} recipes`;
         if (!rows.length) {
+          renderAzIndex(null);
           cardsEl.appendChild(el('div', 'card empty', state.q || state.cat
             ? `No recipes match ${state.q ? '“' + state.q + '”' : state.cat}.`
             : 'No recipes yet — add your first!'));
           return;
         }
         const frag = document.createDocumentFragment();
+        const letterTargets = new Map();
         if (state.sort === 'category') {
           frag.appendChild(catGroup(rows));
         } else {
-          rows.forEach((r) => frag.appendChild(card(r)));
+          rows.forEach((r) => {
+            const c = card(r);
+            if (state.sort === 'name') {
+              const L = recipeLetter(r.title);
+              if (!letterTargets.has(L)) letterTargets.set(L, c);
+            }
+            frag.appendChild(c);
+          });
         }
         cardsEl.appendChild(frag);
+        renderAzIndex(state.sort === 'name' ? letterTargets : null);
       })
       .catch(() => {
+        renderAzIndex(null);
         cardsEl.innerHTML = '';
         cardsEl.appendChild(el('div', 'card empty', 'Could not reach the server.'));
       });
