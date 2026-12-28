@@ -1488,3 +1488,38 @@ def test_legacy_shared_login_keeps_shared_default_and_ask_mode(client):
     assert appmod.get_recipe(rid)["visibility"] == "private"
     # Restore shared for any later tests using the legacy login.
     assert client.post("/api/settings/default-visibility", json={"value": "shared"}).status_code == 200
+
+
+def test_donate_link_setting_shows_on_landing_and_settings(client):
+    anon = appmod.app.test_client()
+    html = anon.get("/").get_data(as_text=True)
+    assert "Buy Ben a coffee" not in html
+    assert "Donate $5" not in html
+
+    login(client)
+    r = client.post("/api/admin/settings", json={"donate_url": "https://ko-fi.com/chefai"})
+    assert r.get_json()["ok"] is True
+    ov = client.get("/api/admin/overview").get_json()
+    assert ov["settings"]["donate_url"] == "https://ko-fi.com/chefai"
+
+    html = anon.get("/").get_data(as_text=True)
+    assert "Buy Ben a coffee" in html
+    assert 'href="https://ko-fi.com/chefai"' in html
+    assert "Donate $5" in html
+
+    settings_html = client.get("/settings").get_data(as_text=True)
+    assert "Support Chefai" in settings_html
+    assert 'href="https://ko-fi.com/chefai"' in settings_html
+    assert "Donate $5" in settings_html
+
+    # Unsafe non-http links are ignored rather than rendered.
+    r = client.post("/api/admin/settings", json={"donate_url": "javascript:alert(1)"})
+    assert r.get_json()["ok"] is True
+    html = anon.get("/").get_data(as_text=True)
+    assert "javascript:alert" not in html
+    assert "Buy Ben a coffee" not in html
+
+    # Clearing the setting hides the buttons again.
+    client.post("/api/admin/settings", json={"donate_url": ""})
+    html = anon.get("/").get_data(as_text=True)
+    assert "Buy Ben a coffee" not in html

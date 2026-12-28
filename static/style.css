@@ -1658,3 +1658,25 @@ body.az-active.az-wide .wrap { padding-right: 44px; }
   .landing-features-6 { grid-template-columns: 1fr; }
   .landing-install { padding: 18px 16px; }
 }
+
+/* Donation cards (landing + Settings) */
+.landing-donate {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 22px; flex-wrap: wrap;
+  padding: 24px 28px; margin: 0 0 46px;
+  border-color: var(--accent-border);
+}
+.landing-donate-copy { max-width: 46em; }
+.landing-donate h2 { margin: 4px 0 8px; font-size: clamp(1.35rem, 2.6vw, 1.85rem); line-height: 1.15; }
+.landing-donate p { margin: 0; color: var(--text-dim); line-height: 1.55; }
+.donate-btn { white-space: nowrap; }
+.donate-card {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap;
+}
+.donate-copy { max-width: 46em; }
+.donate-copy .ing-hint { margin: 4px 0 0; }
+@media (max-width: 560px) {
+  .landing-donate { padding: 18px 16px; }
+  .landing-donate .donate-btn, .donate-card .donate-btn { width: 100%; justify-content: center; }
+}

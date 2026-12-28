@@ -53,6 +53,17 @@
   <p class="ing-hint">To change an individual recipe, use <strong>Share publicly</strong> / <strong>Make private</strong> on that recipe's page (or edit it).</p>
 </section>
 
+{% if donate_url %}
+<section class="card donate-card" id="support">
+  <div class="donate-copy">
+    <h2 class="planner-title">☕ Support Chefai</h2>
+    <p class="ing-hint">Chefai is free and open source, with no adverts. If it helps in your kitchen and you'd like to support hosting, you can buy Ben a coffee — thank you!</p>
+  </div>
+  <a class="btn btn-primary donate-btn" href="{{ donate_url }}"
+     target="_blank" rel="noopener">☕ Donate $5</a>
+</section>
+{% endif %}
+
 <section class="card">
   <h2 class="planner-title">🚩 Report a problem</h2>
   <p class="ing-hint">Spotted something wrong with a recipe or the app? Send a note to the admin.</p>

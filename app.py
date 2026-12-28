@@ -91,6 +91,7 @@ _SETTING_ENV = {
     "help_api_key": "RECIPES_HELP_API_KEY",
     "help_api_base": "RECIPES_HELP_API_BASE",
     "help_model": "RECIPES_HELP_MODEL",
+    "donate_url": "RECIPES_DONATE_URL",
 }
 _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -497,6 +498,14 @@ def get_setting(key, default=""):
     if row is not None and row["value"] is not None:
         return str(row["value"]).strip()
     return default
+
+
+def donate_link():
+    """Public donation link for the coffee buttons; blank disables them."""
+    url = get_setting("donate_url").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return ""
+    return url
 
 
 def set_setting(key, value):
@@ -4126,6 +4135,7 @@ def api_admin_overview():
         "help_api_key_set": bool(get_setting("help_api_key")),
         "help_api_base": get_setting("help_api_base"),
         "help_model": get_setting("help_model"),
+        "donate_url": get_setting("donate_url"),
     }
     return jsonify({"stats": stats, "users": users, "recent_recipes": recent,
                     "reports": reports, "settings": settings,
@@ -4143,7 +4153,7 @@ def api_admin_settings():
     keys = ("public_url", "google_client_id", "google_client_secret",
             "smtp_host", "smtp_port", "smtp_user", "smtp_password",
             "smtp_from", "resend_api_key", "help_api_key", "help_api_base",
-            "help_model")
+            "help_model", "donate_url")
     for key in keys:
         if key not in data:
             continue
@@ -4306,7 +4316,8 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.16.2", "categories": fetch_categories(),
+    return {"app_version": "1.17.0", "categories": fetch_categories(),
+            "donate_url": donate_link(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

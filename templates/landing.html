@@ -199,6 +199,22 @@
       </div>
     </section>
 
+    {% if donate_url %}
+    <section class="landing-donate card" id="support">
+      <div class="landing-donate-copy">
+        <span class="landing-eyebrow">Support Chefai</span>
+        <h2>Buy Ben a coffee ☕</h2>
+        <p>
+          Chefai is free and open source, with no adverts. If it helps in your
+          kitchen and you'd like to support hosting and say thanks, you can buy
+          Ben a coffee — thank you!
+        </p>
+      </div>
+      <a class="btn btn-primary landing-btn donate-btn" href="{{ donate_url }}"
+         target="_blank" rel="noopener">☕ Donate $5</a>
+    </section>
+    {% endif %}
+
     <section class="landing-band card">
       <div>
         <h2>Ready to get cooking?</h2>

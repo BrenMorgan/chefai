@@ -120,6 +120,7 @@
     set('s-smtp_from', s.smtp_from);
     set('s-help_api_base', s.help_api_base);
     set('s-help_model', s.help_model);
+    set('s-donate_url', s.donate_url);
     const reg = document.getElementById('s-allow_registration');
     if (reg) reg.value = s.allow_registration ? '1' : '0';
     const state = (id, on) => { const el = document.getElementById(id); if (el) el.textContent = on ? '(saved)' : '(not set)'; };
@@ -189,6 +190,7 @@
         help_api_key: val('s-help_api_key'),
         help_api_base: val('s-help_api_base'),
         help_model: val('s-help_model'),
+        donate_url: val('s-donate_url'),
       };
       try {
         await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) });
