@@ -4275,7 +4275,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.15.9", "categories": fetch_categories(),
+    return {"app_version": "1.15.10", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

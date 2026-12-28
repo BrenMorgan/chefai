@@ -435,8 +435,27 @@ body.dragging-meal { user-select: none; -webkit-user-select: none; }
 .steps li { margin: 8px 0; padding-left: 6px; }
 
 .detail-actions {
-  display: flex; gap: 10px; margin-top: 26px; padding-top: 18px;
-  border-top: 1px solid var(--border); align-items: flex-end;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin-top: 26px; padding: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+.detail-actions .action-row {
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px;
+  min-width: 0;
+}
+.detail-actions .detail-delete-form { margin: 0 0 0 auto; }
+.detail-actions .report-details { width: auto; margin: 0 0 0 auto; }
+.detail-actions .report-details summary { align-items: center; }
+@media (max-width: 640px) {
+  .detail-actions { display: grid; grid-template-columns: 1fr; gap: 8px; padding: 10px; }
+  .detail-actions .action-row { display: grid; grid-template-columns: 3fr 2fr; gap: 8px; width: 100%; }
+  .detail-actions .action-secondary { grid-template-columns: 1fr 1fr; }
+  .detail-actions .btn { width: 100%; padding: 11px 8px; font-size: .88rem; line-height: 1.2; }
+  .detail-actions .detail-delete-form { width: 100%; margin: 0; padding-top: 2px; }
+  .detail-actions .report-details { width: 100%; margin: 0; }
+  .detail-actions .report-details summary { width: 100%; }
 }
 
 /* ---------- Forms ---------- */

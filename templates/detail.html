@@ -74,18 +74,22 @@
   {% endif %}
 
   <div class="detail-actions">
-    <button class="btn btn-ghost" type="button" id="add-to-plan"
-            data-recipe="{{ recipe.id }}">📅 Add to meal plan</button>
-    <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>
+    <div class="action-row action-primary">
+      <button class="btn btn-primary" type="button" id="add-to-plan"
+              data-recipe="{{ recipe.id }}">📅 Add to meal plan</button>
+      <button class="btn btn-ghost" type="button" data-print>🖨 Print</button>
+    </div>
     {% if can_edit %}
-    <button class="btn btn-ghost" type="button" id="visibility-toggle"
-            data-recipe="{{ recipe.id }}"
-            data-next="{{ 'public' if recipe.visibility == 'private' else 'private' }}">
-      {{ '🌍 Share publicly' if recipe.visibility == 'private' else '🔒 Make private' }}
-    </button>
-    <a class="btn btn-ghost" href="{{ url_for('recipe_edit', recipe_id=recipe.id) }}" data-link>✎ Edit</a>
-    <form method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}" id="delete-recipe-form">
-      <button class="btn btn-danger" type="submit">🗑 Delete</button>
+    <div class="action-row action-secondary">
+      <button class="btn btn-ghost" type="button" id="visibility-toggle"
+              data-recipe="{{ recipe.id }}"
+              data-next="{{ 'public' if recipe.visibility == 'private' else 'private' }}">
+        {{ '🌍 Share publicly' if recipe.visibility == 'private' else '🔒 Make private' }}
+      </button>
+      <a class="btn btn-ghost" href="{{ url_for('recipe_edit', recipe_id=recipe.id) }}" data-link>✎ Edit</a>
+    </div>
+    <form class="detail-delete-form" method="post" action="{{ url_for('recipe_delete', recipe_id=recipe.id) }}" id="delete-recipe-form">
+      <button class="btn btn-danger" type="submit">🗑 Delete recipe</button>
     </form>
     {% else %}
     <details class="report-details">
