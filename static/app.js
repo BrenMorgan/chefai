@@ -560,18 +560,14 @@ if (document.getElementById('recipes')) {
       const body = el('div', 'catacc-body');
       list.forEach((r) => {
         const row = el('div', 'catacc-row');
-        const add = el('button', 'badge catacc-add', '🛒');
-        add.dataset.recipe = String(r.id);
-        add.title = 'Add ingredients to shopping list';
-        add.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          addRecipeToShopping(r.id, r.title);
-        });
+        const isPrivate = r.visibility === 'private';
+        const vis = el('span', 'catacc-vis ' + (isPrivate ? 'vis-private' : 'vis-public'),
+          isPrivate ? '🔒 Private' : '🌍 Shared');
+        vis.setAttribute('aria-label', isPrivate ? 'Private recipe' : 'Shared recipe');
         const link = el('a', 'catacc-link', r.title);
         link.href = `/recipe/${r.id}`;
-        row.appendChild(add);
         row.appendChild(link);
+        row.appendChild(vis);
         body.appendChild(row);
       });
       box.appendChild(sum);
