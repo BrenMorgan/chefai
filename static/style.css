@@ -363,6 +363,59 @@ a.meal-name:active { color: var(--accent); }
 .meal-del { flex: 0 0 auto; }
 .meal-empty { padding: 12px 6px; color: var(--text-dim); list-style: none; }
 
+/* Meal planner: 4 week blocks + unplanned pool */
+.planner-card { margin-bottom: 14px; }
+.week-block {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 14px; padding: 12px; min-height: 118px;
+  transition: border-color .12s ease, background .12s ease;
+}
+.week-unplanned { margin-bottom: 14px; }
+.planner-grid {
+  display: grid; gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.week-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 4px;
+}
+.week-head h3 { margin: 0; font-size: .98rem; color: var(--accent); }
+.week-count { color: var(--text-dim); font-size: .78rem; font-weight: 700; }
+.week-block .meal-list { margin: 0; }
+.week-block .meal-row { padding: 8px 2px; gap: 6px; }
+.week-block .meal-name { overflow-wrap: anywhere; }
+.week-empty {
+  display: none; margin: 10px 2px 2px; color: var(--text-dim);
+  font-size: .82rem; font-style: italic;
+}
+.week-block.is-empty .week-empty { display: block; }
+.week-block.drop-hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+.meal-handle {
+  flex: 0 0 auto; border: 0; background: transparent;
+  color: var(--text-dim); font-size: 1.05rem; line-height: 1;
+  padding: 4px 5px; border-radius: 8px; cursor: grab;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.meal-handle:hover { color: var(--accent); background: var(--card-2); }
+.meal-row.dragging { opacity: .35; }
+.meal-drag-ghost {
+  position: fixed; z-index: 120; pointer-events: none;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 10px;
+  background: var(--card-2); border: 1px solid var(--accent);
+  box-shadow: var(--shadow); opacity: .95;
+}
+body.dragging-meal { user-select: none; -webkit-user-select: none; }
+@media (max-width: 900px) {
+  .planner-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .planner-grid { grid-template-columns: 1fr; }
+}
+
 .steps { margin: 0; padding-left: 20px; }
 .steps li { margin: 8px 0; padding-left: 6px; }
 

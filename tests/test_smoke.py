@@ -848,6 +848,70 @@ def test_recipe_detail_add_to_meal_plan(client):
     assert client.delete(f"/api/meals/{body['meal']['id']}").get_json()["ok"] is True
 
 
+def test_planner_four_week_blocks_and_move_syncs_shopping(client):
+    login(client)
+    rid = int(_make_recipe(client, f"Weekly {__import__('uuid').uuid4().hex[:6]}",
+                           ["flour", "milk"]))
+    page = client.get("/planner").get_data(as_text=True)
+    assert 'data-week-drop="1"' in page and 'data-week-drop="4"' in page
+    assert "Week 1" in page and "Week 4" in page and "Unplanned" in page
+
+    meal = client.post("/api/meals", json={"recipe_id": rid}).get_json()["meal"]
+    assert meal["week"] is None
+
+    r = client.post(f"/api/meals/{meal['id']}/move", json={"week": 1, "position": 0})
+    body = r.get_json()
+    assert body["ok"] is True and body["meal"]["week"] == 1
+    items = [i for i in client.get("/api/shopping").get_json()
+             if i["source_recipe_id"] == rid]
+    assert {i["name"] for i in items} == {"flour", "milk"}
+    assert len(items) == 2 and all(i["week"] == 1 for i in items)
+
+    r = client.post(f"/api/meals/{meal['id']}/move", json={"week": 3})
+    assert r.get_json()["meal"]["week"] == 3
+    items = [i for i in client.get("/api/shopping").get_json()
+             if i["source_recipe_id"] == rid]
+    assert len(items) == 2 and all(i["week"] == 3 for i in items)
+
+    r = client.post(f"/api/meals/{meal['id']}/move", json={"week": None})
+    assert r.get_json()["meal"]["week"] is None
+    items = [i for i in client.get("/api/shopping").get_json()
+             if i["source_recipe_id"] == rid]
+    assert len(items) == 2 and all(i["week"] is None for i in items)
+
+    assert client.post(f"/api/meals/{meal['id']}/move", json={"week": 5}).status_code == 400
+    assert client.post("/api/meals/999999/move", json={"week": 1}).status_code == 404
+
+    client.post("/api/shopping/delete", json={"ids": [i["id"] for i in items]})
+    client.delete(f"/api/meals/{meal['id']}")
+
+
+def test_planner_week_order_and_shopping_week_on_recipe_add(client):
+    login(client)
+    rid = int(_make_recipe(client, f"Ordered {__import__('uuid').uuid4().hex[:6]}",
+                           ["oats"]))
+    first = client.post("/api/meals", json={"name": "First meal"}).get_json()["meal"]
+    second = client.post("/api/meals", json={"name": "Second meal"}).get_json()["meal"]
+    client.post(f"/api/meals/{first['id']}/move", json={"week": 2, "position": 0})
+    client.post(f"/api/meals/{second['id']}/move", json={"week": 2, "position": 0})
+    week2 = [m for m in client.get("/api/meals").get_json() if m["week"] == 2]
+    assert [m["id"] for m in week2][-2:] == [second["id"], first["id"]]
+
+    # Recipe already planned in week 2: adding ingredients from the recipe page
+    # lands them in the same week block instead of unassigned.
+    linked = client.post("/api/meals", json={"recipe_id": rid}).get_json()["meal"]
+    client.post(f"/api/meals/{linked['id']}/move", json={"week": 2})
+    r = client.post(f"/recipe/{rid}/ingredients", json={"ingredients": ["oats"]})
+    assert r.get_json()["added"] == 1
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert len(rows) >= 2 and all(i["week"] == 2 and i["name"] == "oats" for i in rows)
+
+    for m in (first, second, linked):
+        client.delete(f"/api/meals/{m['id']}")
+    client.post("/api/shopping/delete", json={"ids": [r["id"] for r in rows]})
+
+
 def test_add_recipe_to_shopping_adds_meal(client):
     rid = int(_make_recipe(client, f"ShopMeal {__import__('uuid').uuid4().hex[:6]}",
                            ["flour", "milk"]))

@@ -650,6 +650,11 @@ if (document.getElementById('shop-list')) {
   const listEl = document.getElementById('shop-list');
   const countEl = document.getElementById('item-count');
   let view = 'category';
+  let viewChosen = false;
+
+  function syncViewButtons() {
+    document.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+  }
 
   const CAT_EMOJI = {
     'Produce': '🧅', 'Eggs & bread': '🌾', 'Meat & Poultry': '🥩', 'Dairy': '🥛',
@@ -666,6 +671,7 @@ if (document.getElementById('shop-list')) {
     for (const it of items) {
       const group =
         mode === 'category' ? (CAT_EMOJI[it.category] ? it.category : 'Other')
+        : mode === 'week' ? (it.week >= 1 && it.week <= 4 ? `Week ${it.week}` : 'Anytime')
         : mode === 'recipe' ? (it.from_recipe || 'Other / manual')
         : 'All';
       const key = `${group}|${norm(it.name)}`;
@@ -709,7 +715,15 @@ if (document.getElementById('shop-list')) {
   }
 
   function groupRows(rows) {
-    const order = view === 'recipe' ? [] : activeStoreOrder().filter((c) => rows.some((r) => r.group === c));
+    const WEEK_ORDER = ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Anytime'];
+    let order;
+    if (view === 'week') {
+      order = WEEK_ORDER.filter((c) => rows.some((r) => r.group === c));
+    } else if (view === 'recipe') {
+      order = [];
+    } else {
+      order = activeStoreOrder().filter((c) => rows.some((r) => r.group === c));
+    }
     const rest = rows.map((r) => r.group).filter((g) => !order.includes(g));
     order.push(...rest.filter((g, i) => rest.indexOf(g) === i));
     return order
@@ -719,7 +733,9 @@ if (document.getElementById('shop-list')) {
           ? (rows.find((r) => r.group === cat && CAT_EMOJI[r.category])?.category
               ? CAT_EMOJI[rows.find((r) => r.group === cat)?.category] || '🍽️'
               : '🍽️')
-          : (CAT_EMOJI[cat] || '🍽️'),
+          : view === 'week'
+            ? (cat.startsWith('Week ') ? '📅' : '🛒')
+            : (CAT_EMOJI[cat] || '🍽️'),
         rows: rows.filter((r) => r.group === cat),
       }))
       .filter((g) => g.rows.length);
@@ -850,6 +866,10 @@ if (document.getElementById('shop-list')) {
     fetch('/api/shopping')
       .then((r) => r.json())
       .then((items) => {
+        if (!viewChosen && items.some((i) => i.week >= 1 && i.week <= 4)) {
+          view = 'week';
+          syncViewButtons();
+        }
         const groups = merge(items, view);
         const pending = new Set();
         items.forEach((i) => { if (!i.checked) pending.add(norm(i.name)); });
@@ -898,7 +918,8 @@ if (document.getElementById('shop-list')) {
   document.querySelectorAll('.seg-btn').forEach((b) => {
     b.addEventListener('click', () => {
       view = b.dataset.view;
-      document.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('on', x === b));
+      viewChosen = true;
+      syncViewButtons();
       load();
     });
   });

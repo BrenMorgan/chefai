@@ -495,6 +495,7 @@ def init_db():
             source_recipe_id INTEGER,
             price REAL,
             barcode TEXT,
+            week INTEGER,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (source_recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
         );
@@ -519,6 +520,8 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             recipe_id INTEGER,
+            week INTEGER,
+            position INTEGER DEFAULT 0,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE SET NULL
         );
@@ -539,6 +542,13 @@ def init_db():
         db.execute("ALTER TABLE shopping_items ADD COLUMN price REAL")
     if "barcode" not in cols:
         db.execute("ALTER TABLE shopping_items ADD COLUMN barcode TEXT")
+    if "week" not in cols:
+        db.execute("ALTER TABLE shopping_items ADD COLUMN week INTEGER")
+    mcols = [r[1] for r in db.execute("PRAGMA table_info(meals)").fetchall()]
+    if "week" not in mcols:
+        db.execute("ALTER TABLE meals ADD COLUMN week INTEGER")
+    if "position" not in mcols:
+        db.execute("ALTER TABLE meals ADD COLUMN position INTEGER DEFAULT 0")
 
     # Migration: add photo column to recipes on existing databases.
     rcols = [r[1] for r in db.execute("PRAGMA table_info(recipes)").fetchall()]
@@ -2052,30 +2062,83 @@ def add_recipe_to_shopping(recipe_id):
     total = len(recipe["ingredients"])
     added = 0
     db = get_db()
+    meal = db.execute(
+        "SELECT id, week FROM meals WHERE recipe_id = ? ORDER BY id LIMIT 1",
+        (recipe_id,),
+    ).fetchone()
+    meal_week = meal["week"] if meal is not None else None
     for ing in recipe["ingredients"]:
         if wanted is not None and ing["name"] not in wanted:
             continue
         db.execute(
-            """INSERT INTO shopping_items (name, qty, unit, checked, category, source_recipe_id)
-               VALUES (?, ?, ?, 0, ?, ?)""",
-            (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]), recipe_id),
+            """INSERT INTO shopping_items
+               (name, qty, unit, checked, category, source_recipe_id, week)
+               VALUES (?, ?, ?, 0, ?, ?, ?)""",
+            (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]),
+             recipe_id, meal_week),
         )
         added += 1
     db.commit()
     meal_added = False
-    if added:
-        meal = db.execute(
-            "SELECT id FROM meals WHERE recipe_id = ?", (recipe_id,)
-        ).fetchone()
-        if meal is None:
-            db.execute(
-                "INSERT INTO meals (name, recipe_id) VALUES (?, ?)",
-                (recipe["title"], recipe_id),
-            )
-            db.commit()
-            meal_added = True
+    if added and meal is None:
+        db.execute(
+            "INSERT INTO meals (name, recipe_id, week, position) VALUES (?, ?, NULL, ?)",
+            (recipe["title"], recipe_id, _next_meal_position(db, None)),
+        )
+        db.commit()
+        meal_added = True
     return jsonify({"ok": True, "added": added, "total": total, "recipes": 1,
                     "meal_added": meal_added})
+
+
+def _next_meal_position(db, week):
+    row = db.execute(
+        "SELECT COALESCE(MAX(position), -1) AS m FROM meals WHERE week IS ?", (week,)
+    ).fetchone()
+    return (row["m"] if row and row["m"] is not None else -1) + 1
+
+
+def _renumber_meals(db, week):
+    rows = db.execute(
+        "SELECT id FROM meals WHERE week IS ? ORDER BY position, id", (week,)
+    ).fetchall()
+    for i, row in enumerate(rows):
+        db.execute("UPDATE meals SET position = ? WHERE id = ?", (i, row["id"]))
+
+
+def _sync_recipe_shopping_week(db, recipe_id, week):
+    """Sync a planned recipe's shopping items into its planner week block.
+
+    Existing rows for the recipe (whether added by the planner or manually via
+    'Add all to shopping list') are moved to the new week rather than
+    duplicated. If the recipe has no shopping rows yet and is being placed in
+    a week, its ingredients are inserted into that week. Unplanning (week=None)
+    keeps the rows but moves them back to the unassigned group.
+    """
+    existing = db.execute(
+        "SELECT COUNT(*) AS n FROM shopping_items WHERE source_recipe_id = ?",
+        (recipe_id,),
+    ).fetchone()["n"]
+    if existing:
+        db.execute(
+            "UPDATE shopping_items SET week = ? WHERE source_recipe_id = ?",
+            (week, recipe_id),
+        )
+        return existing
+    if week is None:
+        return 0
+    recipe = get_recipe(recipe_id)
+    if recipe is None:
+        return 0
+    for ing in recipe["ingredients"]:
+        db.execute(
+            """INSERT INTO shopping_items
+               (name, qty, unit, checked, category, source_recipe_id, week)
+               VALUES (?, ?, ?, 0, ?, ?, ?)""",
+            (ing["name"], ing["qty"], ing["unit"], infer_category(ing["name"]),
+             recipe_id, week),
+        )
+    return len(recipe["ingredients"])
 
 
 def _ids_from_request(data):
@@ -2442,11 +2505,20 @@ def settings():
 @app.route("/planner")
 def planner():
     rows = get_db().execute(
-        "SELECT m.id, m.name, m.recipe_id, r.title AS recipe_title"
+        "SELECT m.id, m.name, m.recipe_id, m.week, m.position,"
+        " r.title AS recipe_title"
         " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
-        " ORDER BY m.id DESC"
+        " ORDER BY CASE WHEN m.week IS NULL THEN 1 ELSE 0 END,"
+        " m.week, m.position, m.id"
     ).fetchall()
     return render_template("planner.html", meals=[dict(r) for r in rows])
+
+
+MEAL_WEEK_SELECT = (
+    "SELECT m.id, m.name, m.recipe_id, m.week, m.position,"
+    " r.title AS recipe_title"
+    " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
+)
 
 
 @app.route("/api/meals", methods=["GET", "POST"])
@@ -2471,8 +2543,9 @@ def api_meals():
                 return jsonify({"ok": True, "meal": api_meal(existing["id"]),
                                 "already": True})
             cur = db.execute(
-                "INSERT INTO meals (name, recipe_id) VALUES (?, ?)",
-                (recipe["title"], recipe_id),
+                "INSERT INTO meals (name, recipe_id, week, position)"
+                " VALUES (?, ?, NULL, ?)",
+                (recipe["title"], recipe_id, _next_meal_position(db, None)),
             )
             db.commit()
             return jsonify({"ok": True, "meal": api_meal(cur.lastrowid)})
@@ -2480,35 +2553,100 @@ def api_meals():
         if not name:
             return jsonify({"ok": False, "error": "Meal name is required."}), 400
         cur = db.execute(
-            "INSERT INTO meals (name, recipe_id) VALUES (?, NULL)", (name,)
+            "INSERT INTO meals (name, recipe_id, week, position)"
+            " VALUES (?, NULL, NULL, ?)",
+            (name, _next_meal_position(db, None)),
         )
         db.commit()
         return jsonify({"ok": True, "meal": api_meal(cur.lastrowid)})
     rows = db.execute(
-        "SELECT m.id, m.name, m.recipe_id, r.title AS recipe_title"
-        " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
-        " ORDER BY m.id DESC"
+        MEAL_WEEK_SELECT
+        + " ORDER BY CASE WHEN m.week IS NULL THEN 1 ELSE 0 END,"
+        " m.week, m.position, m.id"
     ).fetchall()
     return jsonify([dict(r) for r in rows])
 
 
 def api_meal(meal_id):
     row = get_db().execute(
-        "SELECT m.id, m.name, m.recipe_id, r.title AS recipe_title"
-        " FROM meals m LEFT JOIN recipes r ON r.id = m.recipe_id"
-        " WHERE m.id = ?",
-        (meal_id,),
+        MEAL_WEEK_SELECT + " WHERE m.id = ?", (meal_id,)
     ).fetchone()
     return dict(row) if row is not None else None
+
+
+@app.route("/api/meals/<int:meal_id>/move", methods=["POST"])
+def api_meal_move(meal_id):
+    db = get_db()
+    meal = db.execute(
+        "SELECT id, recipe_id, week FROM meals WHERE id = ?", (meal_id,)
+    ).fetchone()
+    if meal is None:
+        return jsonify({"ok": False, "error": "Meal not found"}), 404
+    data = request.get_json(silent=True) or request.form
+    raw_week = data.get("week")
+    if raw_week in (None, "", 0, "0"):
+        week = None
+    else:
+        try:
+            week = int(raw_week)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "Invalid week."}), 400
+        if week not in (1, 2, 3, 4):
+            return jsonify({"ok": False, "error": "Week must be 1–4."}), 400
+
+    target_ids = [
+        r["id"] for r in db.execute(
+            "SELECT id FROM meals WHERE week IS ? AND id != ?"
+            " ORDER BY position, id",
+            (week, meal_id),
+        )
+    ]
+    raw_pos = data.get("position")
+    if raw_pos in (None, ""):
+        idx = len(target_ids)
+    else:
+        try:
+            idx = int(raw_pos)
+        except (TypeError, ValueError):
+            idx = len(target_ids)
+        idx = max(0, min(idx, len(target_ids)))
+    order = target_ids[:idx] + [meal_id] + target_ids[idx:]
+    db.execute("UPDATE meals SET week = ? WHERE id = ?", (week, meal_id))
+    for i, mid in enumerate(order):
+        db.execute("UPDATE meals SET position = ? WHERE id = ?", (i, mid))
+    if meal["week"] != week:
+        _renumber_meals(db, meal["week"])
+
+    shopping = 0
+    if meal["recipe_id"] is not None:
+        shopping = _sync_recipe_shopping_week(db, meal["recipe_id"], week)
+    db.commit()
+    return jsonify({"ok": True, "meal": api_meal(meal_id), "shopping": shopping})
 
 
 @app.route("/api/meals/<int:meal_id>", methods=["DELETE"])
 def api_meal_delete(meal_id):
     db = get_db()
-    cur = db.execute("DELETE FROM meals WHERE id = ?", (meal_id,))
-    db.commit()
-    if cur.rowcount == 0:
+    meal = db.execute(
+        "SELECT id, recipe_id, week FROM meals WHERE id = ?", (meal_id,)
+    ).fetchone()
+    if meal is None:
         return jsonify({"ok": False, "error": "Meal not found"}), 404
+    db.execute("DELETE FROM meals WHERE id = ?", (meal_id,))
+    _renumber_meals(db, meal["week"])
+    if meal["recipe_id"] is not None:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS n FROM meals WHERE recipe_id = ?",
+            (meal["recipe_id"],),
+        ).fetchone()["n"]
+        if not remaining:
+            # Keep the shopping items, but move them back to the unassigned
+            # group now that the recipe is no longer planned in a week.
+            db.execute(
+                "UPDATE shopping_items SET week = NULL WHERE source_recipe_id = ?",
+                (meal["recipe_id"],),
+            )
+    db.commit()
     return jsonify({"ok": True})
 
 
@@ -2755,7 +2893,7 @@ def fmt_qty(value):
 
 @app.context_processor
 def inject_globals():
-    return {"app_version": "1.13.58", "categories": fetch_categories(),
+    return {"app_version": "1.13.59", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "today": date.today().strftime("%d %b %Y")}
 
