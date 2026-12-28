@@ -1492,7 +1492,11 @@ if (addPlanBtn) {
   addPlanBtn.addEventListener('click', () => {
     if (addPlanBtn.disabled) return;
     addPlanBtn.disabled = true;
-    post('/api/meals', { recipe_id: Number(addPlanBtn.dataset.recipe) })
+    const payload = { recipe_id: Number(addPlanBtn.dataset.recipe) };
+    const selected = Array.from(document.querySelectorAll('.ing[data-ing].sel'))
+      .map((li) => li.dataset.ing);
+    if (selected.length) payload.ingredients = selected;
+    post('/api/meals', payload)
       .then((res) => {
         if (!res || !res.ok) {
           toast((res && res.error) || 'Could not add to meal plan');

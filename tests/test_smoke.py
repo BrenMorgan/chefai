@@ -912,6 +912,89 @@ def test_planner_week_order_and_shopping_week_on_recipe_add(client):
     client.post("/api/shopping/delete", json={"ids": [r["id"] for r in rows]})
 
 
+def test_chosen_ingredients_survive_week_move_and_shopping_removal(client):
+    login(client)
+    rid = int(_make_recipe(client, f"Chosen {__import__('uuid').uuid4().hex[:6]}",
+                           ["flour", "milk", "egg"]))
+    r = client.post(f"/recipe/{rid}/ingredients",
+                    json={"ingredients": ["flour", "milk"]})
+    assert r.get_json()["added"] == 2
+    meal = next(m for m in client.get("/api/meals").get_json()
+                if m["recipe_id"] == rid)
+
+    client.post(f"/api/meals/{meal['id']}/move", json={"week": 1})
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert {i["name"] for i in rows} == {"flour", "milk"}
+    assert all(i["week"] == 1 for i in rows)
+
+    # Moving to another week keeps only the chosen set.
+    client.post(f"/api/meals/{meal['id']}/move", json={"week": 2})
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert {i["name"] for i in rows} == {"flour", "milk"}
+    assert all(i["week"] == 2 for i in rows)
+
+    # Removing one chosen item from the shopping list narrows the remembered
+    # selection: moving the meal again must not re-add the removed item.
+    flour = next(i for i in rows if i["name"] == "flour")
+    client.post("/api/shopping/delete", json={"ids": [flour["id"]]})
+    client.post(f"/api/meals/{meal['id']}/move", json={"week": 3})
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert [i["name"] for i in rows] == ["milk"]
+    assert rows[0]["week"] == 3
+
+    client.post("/api/shopping/delete", json={"ids": [i["id"] for i in rows]})
+    client.delete(f"/api/meals/{meal['id']}")
+
+
+def test_shopping_removal_resets_selection_and_delete_meal_resets(client):
+    login(client)
+    rid = int(_make_recipe(client, f"Reset {__import__('uuid').uuid4().hex[:6]}",
+                           ["flour", "milk", "egg"]))
+    client.post(f"/recipe/{rid}/ingredients",
+                json={"ingredients": ["flour", "milk"]})
+    meal = next(m for m in client.get("/api/meals").get_json()
+                if m["recipe_id"] == rid)
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert len(rows) == 2
+
+    # Removing everything from the shopping list resets the selection -> the
+    # next placement in a week falls back to the full recipe.
+    client.post("/api/shopping/delete", json={"ids": [i["id"] for i in rows]})
+    client.post(f"/api/meals/{meal['id']}/move", json={"week": 1})
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert {i["name"] for i in rows} == {"flour", "milk", "egg"}
+
+    # Removing the meal from the plan also drops any remembered selection.
+    client.delete(f"/api/meals/{meal['id']}")
+    client.post("/api/shopping/delete", json={"ids": [i["id"] for i in rows]})
+    meal2 = client.post("/api/meals", json={"recipe_id": rid}).get_json()["meal"]
+    client.post(f"/api/meals/{meal2['id']}/move", json={"week": 2})
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert {i["name"] for i in rows} == {"flour", "milk", "egg"}
+    assert all(i["week"] == 2 for i in rows)
+
+    # Chosen ingredients passed with "Add to meal plan" are honoured too.
+    client.delete(f"/api/meals/{meal2['id']}")
+    client.post("/api/shopping/delete", json={"ids": [i["id"] for i in rows]})
+    meal3 = client.post("/api/meals", json={
+        "recipe_id": rid, "ingredients": ["egg"],
+    }).get_json()["meal"]
+    client.post(f"/api/meals/{meal3['id']}/move", json={"week": 3})
+    rows = [i for i in client.get("/api/shopping").get_json()
+            if i["source_recipe_id"] == rid]
+    assert [i["name"] for i in rows] == ["egg"]
+    assert rows[0]["week"] == 3
+
+    client.post("/api/shopping/delete", json={"ids": [i["id"] for i in rows]})
+    client.delete(f"/api/meals/{meal3['id']}")
+
+
 def test_add_recipe_to_shopping_adds_meal(client):
     rid = int(_make_recipe(client, f"ShopMeal {__import__('uuid').uuid4().hex[:6]}",
                            ["flour", "milk"]))
