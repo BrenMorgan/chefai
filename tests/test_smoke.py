@@ -1374,3 +1374,19 @@ def test_help_ai_receives_only_guide_and_question(client, monkeypatch):
     assert "APP HELP GUIDE" in captured["json"]["messages"][0]["content"]
     assert captured["url"] == "https://example.test/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer test-key"
+
+
+def test_recipe_name_sort_ignores_symbols_and_numbers(client):
+    assert appmod.recipe_sort_key("🍕 Pizza") == "pizza"
+    assert appmod.recipe_sort_key("1-Pot Pasta") == "potpasta"
+    assert appmod.recipe_sort_key("“Best” Cake") == "bestcake"
+    assert appmod.recipe_sort_key("Éclair") == "eclair"
+
+    login(client)
+    for title in ["🍕 Pizza qzsort", "2-Zebra qzsort", "1-Apple qzsort", "“Best” Cake qzsort"]:
+        _new_recipe(client, title, visibility="public")
+    rows = client.get("/api/recipes?sort=name&q=qzsort").get_json()
+    titles = [r["title"] for r in rows]
+    assert titles == [
+        "1-Apple qzsort", "“Best” Cake qzsort", "🍕 Pizza qzsort", "2-Zebra qzsort",
+    ], titles

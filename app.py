@@ -9,6 +9,7 @@ import smtplib
 import sqlite3
 import ssl
 import time
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -1038,6 +1039,27 @@ def init_db():
     db.close()
 
 
+def recipe_sort_key(title):
+    """Alphabetical key that ignores emoji, symbols, punctuation and numbers.
+
+    The key is the remaining letters (case/accent-folded), so “🍕 Pizza”
+    sorts under P, “1-Pot Pasta” under P and ““Best” Cake” under B. Titles
+    with no letters at all sort at the end.
+    """
+    text = unicodedata.normalize("NFKD", str(title or ""))
+    letters = "".join(ch for ch in text.casefold() if ch.isalpha())
+    if letters:
+        return letters
+    return "\uffff" + str(title or "").casefold()
+
+
+def sort_recipes_by_name(rows):
+    """Sort recipe rows/mappings alphabetically using recipe_sort_key."""
+    return sorted(rows, key=lambda r: (
+        recipe_sort_key(r["title"]), str(r["title"] or "").casefold(),
+    ))
+
+
 def load_recipes():
     """Return recipes with category, ingredient count and total time."""
     db = get_db()
@@ -1049,11 +1071,10 @@ def load_recipes():
         FROM recipes r
         LEFT JOIN categories c ON c.id = r.category_id
         WHERE {clause}
-        ORDER BY r.title COLLATE NOCASE
         """,
         params,
     ).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in sort_recipes_by_name(rows)]
 
 
 def get_recipe(recipe_id):
@@ -2598,15 +2619,24 @@ def api_recipes():
         )
         params += [f"%{q}%", f"%{q}%"]
 
-    order = {
-        "name": "r.title COLLATE NOCASE ASC",
-        "newest": "r.created_at DESC, r.id DESC",
-        "oldest": "r.created_at ASC, r.id ASC",
-        "time": "(r.prep_time + r.cook_time) ASC",
-        "category": "c.name COLLATE NOCASE ASC, r.title COLLATE NOCASE ASC",
-    }.get(sort, "r.title COLLATE NOCASE ASC")
-    sql += f" ORDER BY {order}"
-    rows = db.execute(sql, params).fetchall()
+    if sort in ("name", "category"):
+        rows = db.execute(sql, params).fetchall()
+        if sort == "category":
+            rows = sorted(rows, key=lambda r: (
+                recipe_sort_key(r["category_name"]),
+                recipe_sort_key(r["title"]),
+                str(r["title"] or "").casefold(),
+            ))
+        else:
+            rows = sort_recipes_by_name(rows)
+    else:
+        order = {
+            "newest": "r.created_at DESC, r.id DESC",
+            "oldest": "r.created_at ASC, r.id ASC",
+            "time": "(r.prep_time + r.cook_time) ASC",
+        }.get(sort, "r.created_at DESC, r.id DESC")
+        sql += f" ORDER BY {order}"
+        rows = db.execute(sql, params).fetchall()
     out = []
     for row in rows:
         item = dict(row)
@@ -3459,13 +3489,12 @@ def settings():
         owner_clause, owner_params = "owner_id IS NULL", ()
     else:
         owner_clause, owner_params = "1=0", ()
-    my_recipes = [dict(r) for r in db.execute(
+    my_recipes = [dict(r) for r in sort_recipes_by_name(db.execute(
         "SELECT r.id, r.title, r.visibility, c.name AS category_name"
         " FROM recipes r LEFT JOIN categories c ON c.id = r.category_id"
-        f" WHERE {owner_clause}"
-        " ORDER BY r.title COLLATE NOCASE",
+        f" WHERE {owner_clause}",
         owner_params,
-    ).fetchall()]
+    ).fetchall())]
     return render_template(
         "settings.html",
         themes=SHOP_THEME_PRESETS,
@@ -4195,7 +4224,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.15.2", "categories": fetch_categories(),
+    return {"app_version": "1.15.3", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),
