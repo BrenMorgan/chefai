@@ -2259,7 +2259,7 @@ def login():
                 time.sleep(0.35)
                 error = "Incorrect email or password."
         elif APP_PASSWORD:
-            # Existing shared-password login stays supported (Chefai's household).
+            # Existing shared-password login stays supported (household).
             if hmac.compare_digest(password, APP_PASSWORD):
                 session.clear()
                 session.permanent = True
@@ -3721,7 +3721,7 @@ def _lookup_off(barcode):
             f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json",
             timeout=8,
             headers={
-                "User-Agent": "Chefai/1.0 (https://github.com/BrenMorgan/chefai)"
+                "User-Agent": "Chefai/1.0"
             },
         )
         r.raise_for_status()
@@ -4076,7 +4076,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.14.0", "categories": fetch_categories(),
+    return {"app_version": "1.14.1", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

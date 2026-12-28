@@ -1,6 +1,6 @@
 {
   "name": "Chefai",
-  "short_name": "Shopping",
+  "short_name": "Chefai",
   "description": "Your personal recipe collection and shopping list.",
   "start_url": "/",
   "scope": "/",
