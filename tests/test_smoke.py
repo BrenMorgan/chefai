@@ -29,7 +29,14 @@ def test_auth_required(client):
     # Visitors see a public landing page, but app data and pages stay gated.
     landing = client.get("/")
     assert landing.status_code == 200
-    assert b"Create account" in landing.data or b"Sign in" in landing.data
+    html = landing.get_data(as_text=True)
+    assert "Create account" in html or "Sign in" in html
+    # Landing is a showcase of the app's features and explains installing it as an app.
+    assert "browser" in html.lower()
+    assert "Add to Home Screen" in html
+    assert "Install Chefai" in html
+    assert "meal planner" in html.lower()
+    assert "manifest.webmanifest" in html
     assert client.get("/api/recipes").status_code == 401
     assert client.get("/settings").status_code == 302
     assert client.get("/static/style.css").status_code == 200
@@ -1249,6 +1256,8 @@ def test_admin_requires_admin_and_manages_users(client):
     user = appmod.app.test_client()
     _register(user, "dave@example.com", name="Dave")
     assert user.get("/admin").status_code == 404
+    assert user.get("/admin/recipes").status_code == 404
+    assert user.get("/api/admin/recipes").status_code == 403
     assert user.get("/api/admin/overview").status_code == 403
 
     admin = client
@@ -1260,6 +1269,17 @@ def test_admin_requires_admin_and_manages_users(client):
     dave = [u for u in data["users"] if u["email"] == "dave@example.com"][0]
     assert dave["role"] == "user"
     assert admin.get("/admin").status_code == 200
+
+    # Recipes live on their own admin page/API, separate from the dashboard.
+    rec_page = admin.get("/admin/recipes")
+    assert rec_page.status_code == 200
+    assert b"admin-recipe-search" in rec_page.data
+    recs = admin.get("/api/admin/recipes")
+    assert recs.status_code == 200
+    rec_data = recs.get_json()
+    assert rec_data["ok"] is True
+    assert rec_data["stats"]["recipes"] == len(rec_data["recipes"])
+    assert any(r["title"] for r in rec_data["recipes"])
 
     r = admin.post(f"/api/admin/users/{dave['id']}/action", json={"action": "make_admin"})
     assert r.get_json()["ok"] is True

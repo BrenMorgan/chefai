@@ -4038,6 +4038,37 @@ def admin_page():
     return render_template("admin.html")
 
 
+@app.route("/admin/recipes")
+def admin_recipes_page():
+    if not is_admin():
+        return render_template("404.html"), 404
+    return render_template("admin_recipes.html")
+
+
+@app.route("/api/admin/recipes")
+def api_admin_recipes():
+    guard = _admin_api_guard()
+    if guard:
+        return guard
+    db = get_db()
+    rows = [dict(r) for r in db.execute(
+        "SELECT r.id, r.title, r.visibility, r.owner_id, r.created_at,"
+        " u.email AS owner_email, u.name AS owner_name,"
+        " c.name AS category_name, c.emoji AS category_emoji,"
+        " (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id = r.id)"
+        " AS ingredient_count"
+        " FROM recipes r LEFT JOIN users u ON u.id = r.owner_id"
+        " LEFT JOIN categories c ON c.id = r.category_id"
+        " ORDER BY r.created_at DESC, r.id DESC"
+    ).fetchall()]
+    stats = {
+        "recipes": len(rows),
+        "shared": sum(1 for r in rows if r["visibility"] != "private"),
+        "private": sum(1 for r in rows if r["visibility"] == "private"),
+    }
+    return jsonify({"ok": True, "recipes": rows, "stats": stats})
+
+
 @app.route("/api/admin/overview")
 def api_admin_overview():
     guard = _admin_api_guard()
@@ -4275,7 +4306,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.15.13", "categories": fetch_categories(),
+    return {"app_version": "1.16.0", "categories": fetch_categories(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,
             "account": account_payload(user),

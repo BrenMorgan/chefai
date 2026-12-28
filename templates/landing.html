@@ -4,8 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17161a">
-  <meta name="description" content="Chefai — a private recipe box, shopping list and meal planner with a shared community cookbook.">
+  <meta name="description" content="Chefai — a browser-based recipe box, shared cookbook, 4-week meal planner and smart shopping list. Install it to your home screen like an app.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Chefai · Your recipes, sorted</title>
+  <link rel="manifest" href="{{ url_for('manifest') }}?v={{ app_version }}">
   <link rel="icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ app_version }}">
@@ -27,18 +31,24 @@
   <main class="landing-main">
     <section class="landing-hero">
       <div class="landing-hero-copy">
-        <span class="landing-kicker">Recipes · Shopping · Meal planning</span>
+        <span class="landing-kicker">Runs in your browser · Installs like an app</span>
         <h1>Your kitchen,<br>beautifully organised.</h1>
         <p class="landing-lead">
-          Keep your own private recipe box, plan the week, turn recipes into a
-          sorted shopping list, and share the dishes you love with everyone.
+          Chefai is a private recipe box, shared cookbook, 4-week meal planner
+          and smart shopping list — all in one calm place. Save recipes, plan
+          the week, and let your shopping list sort itself by supermarket aisle.
         </p>
         <div class="landing-cta">
           {% if registration_open %}
           <a class="btn btn-primary landing-btn" href="{{ url_for('register') }}">Get started free</a>
           {% endif %}
-          <a class="btn btn-ghost landing-btn" href="{{ url_for('login') }}">I already have an account</a>
+          <a class="btn btn-ghost landing-btn" href="{{ url_for('login') }}">Sign in</a>
+          <button class="btn btn-ghost landing-btn js-install-app" type="button">📲 Install as an app</button>
         </div>
+        <p class="landing-note">
+          Browser-based — nothing to download from an app store. Add it to your
+          home screen for a real app icon and full-screen view.
+        </p>
         {% if google_enabled %}
         <p class="landing-note">Google sign-in is available on the sign-in page.</p>
         {% endif %}
@@ -54,35 +64,73 @@
         <div class="landing-float card offset">
           <span class="landing-float-emoji">🛒</span>
           <div>
-            <strong>{{ public_count }} shared recipes</strong>
-            <small>Sorted by aisle, ready to shop</small>
+            <strong>Smart shopping list</strong>
+            <small>{{ public_count }} shared recipes · sorted by aisle</small>
           </div>
         </div>
         <div class="landing-float card offset2">
           <span class="landing-float-emoji">📅</span>
           <div>
-            <strong>4-week planner</strong>
+            <strong>4-week meal planner</strong>
             <small>Drag meals into your week</small>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="landing-features">
-      <div class="card landing-feature">
-        <span class="landing-feature-icon">🔒</span>
-        <h2>Private by default</h2>
-        <p>Your own recipes and shopping list stay private to your account. Share a recipe when you want to — keep it to yourself when you don't.</p>
+    <section class="landing-showcase" id="features">
+      <div class="landing-section-head">
+        <div>
+          <span class="landing-eyebrow">What's inside</span>
+          <h2>Everything for the kitchen, in one simple app</h2>
+        </div>
       </div>
-      <div class="card landing-feature">
-        <span class="landing-feature-icon">🌍</span>
-        <h2>Shared cookbook</h2>
-        <p>Publish your favourites to the community collection, or browse what everyone else is cooking.</p>
+      <div class="landing-features landing-features-6">
+        <div class="card landing-feature">
+          <span class="landing-feature-icon">🍳</span>
+          <h2>Recipe box</h2>
+          <p>Save your own recipes with photos, notes and ingredient sections — or paste a recipe link and let Chefai fill in the form.</p>
+        </div>
+        <div class="card landing-feature">
+          <span class="landing-feature-icon">🔒</span>
+          <h2>Private or shared</h2>
+          <p>New recipes are private to your account by default. Share the ones you want with the community cookbook, or keep them just for you.</p>
+        </div>
+        <div class="card landing-feature">
+          <span class="landing-feature-icon">📅</span>
+          <h2>4-week meal planner</h2>
+          <p>Plan the weeks ahead with a drag-and-drop planner, and add any recipe to your meal plan straight from its page.</p>
+        </div>
+        <div class="card landing-feature">
+          <span class="landing-feature-icon">🛒</span>
+          <h2>Smart shopping list</h2>
+          <p>Add a whole recipe or only the ingredients you chose. Your list groups itself by supermarket aisle or by week.</p>
+        </div>
+        <div class="card landing-feature">
+          <span class="landing-feature-icon">📷</span>
+          <h2>Scan prices &amp; history</h2>
+          <p>Point your camera at a shelf tag to read the price on your phone, add it to your trolley, and compare trip prices over time.</p>
+        </div>
+        <div class="card landing-feature">
+          <span class="landing-feature-icon">✨</span>
+          <h2>Helpful everywhere</h2>
+          <p>Search recipes and ingredients, sort by quickest, customise supermarket aisle orders, and get answers from the in-app help button.</p>
+        </div>
       </div>
-      <div class="card landing-feature">
-        <span class="landing-feature-icon">⚡</span>
-        <h2>Shop smarter</h2>
-        <p>Add a recipe's ingredients in one tap, group them by supermarket aisle, track prices and see your spending history.</p>
+    </section>
+
+    <section class="landing-steps" aria-label="How Chefai works">
+      <div class="landing-step">
+        <span class="landing-step-num">1</span>
+        <div><strong>Save recipes</strong><small>Add your own or import from a link.</small></div>
+      </div>
+      <div class="landing-step">
+        <span class="landing-step-num">2</span>
+        <div><strong>Plan your week</strong><small>Drop meals into the 4-week planner.</small></div>
+      </div>
+      <div class="landing-step">
+        <span class="landing-step-num">3</span>
+        <div><strong>Shop sorted</strong><small>Recipe ingredients become an aisle-sorted list.</small></div>
       </div>
     </section>
 
@@ -90,7 +138,7 @@
     <section class="landing-preview">
       <div class="landing-section-head">
         <h2>Fresh from the shared cookbook</h2>
-        <span class="ing-hint">{{ public_count }} public recipes and counting</span>
+        <span class="ing-hint">{{ public_count }} shared recipes and counting</span>
       </div>
       <div class="landing-preview-grid">
         {% for r in previews %}
@@ -111,6 +159,44 @@
     </section>
     {% endif %}
 
+    <section class="landing-install card" id="install-app">
+      <div class="landing-install-copy">
+        <span class="landing-eyebrow">Browser-based · installable</span>
+        <h2>Use it in your browser. Add it to your home screen like an app.</h2>
+        <p>
+          Chefai runs right in your browser — there's no app store download.
+          Install it once and it gets its own app icon and opens full screen
+          like a native app. It's more than a bookmark: use
+          <strong>Add to Home Screen</strong> or <strong>Install app</strong>,
+          not “Add bookmark”.
+        </p>
+        <button class="btn btn-primary landing-btn js-install-app" type="button">📲 Install Chefai</button>
+      </div>
+      <div class="landing-install-steps">
+        <div class="install-step">
+          <span class="install-step-icon">🤖</span>
+          <div>
+            <strong>Android</strong>
+            <p>In Chrome, tap <b>⋮</b> → <b>Add to Home screen</b> (or <b>Install app</b>) → confirm.</p>
+          </div>
+        </div>
+        <div class="install-step">
+          <span class="install-step-icon">🍎</span>
+          <div>
+            <strong>iPhone &amp; iPad</strong>
+            <p>In Safari, tap the <b>Share</b> button → <b>Add to Home Screen</b> → <b>Add</b>.</p>
+          </div>
+        </div>
+        <div class="install-step">
+          <span class="install-step-icon">💻</span>
+          <div>
+            <strong>Computer</strong>
+            <p>In Chrome or Edge, click the install icon in the address bar, or menu → <b>Install Chefai</b>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="landing-band card">
       <div>
         <h2>Ready to get cooking?</h2>
@@ -127,7 +213,43 @@
 
   <footer class="landing-footer">
     <span>© {{ today }} Chefai</span>
-    <span>Private recipe box · shared cookbook · smarter shopping</span>
+    <span>Browser-based recipe app · Installable · Private recipe box · Shared cookbook</span>
   </footer>
+
+  <script>
+    (function () {
+      var deferred = null;
+      var buttons = Array.prototype.slice.call(document.querySelectorAll('.js-install-app'));
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferred = e;
+      });
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (deferred) {
+            deferred.prompt();
+            if (deferred.userChoice && deferred.userChoice.then) {
+              deferred.userChoice.then(function () { deferred = null; });
+            } else {
+              deferred = null;
+            }
+          } else {
+            var guide = document.getElementById('install-app');
+            if (guide) guide.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      });
+      window.addEventListener('appinstalled', function () {
+        deferred = null;
+        buttons.forEach(function (b) {
+          b.textContent = '✓ App installed';
+          b.disabled = true;
+        });
+      });
+      if ('serviceWorker' in navigator) {
+        try { navigator.serviceWorker.register('{{ url_for("service_worker") }}'); } catch (e) {}
+      }
+    })();
+  </script>
 </body>
 </html>

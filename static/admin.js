@@ -34,7 +34,6 @@
     renderStats(data.stats);
     renderUsers(data.users);
     renderReports(data.reports);
-    renderRecipes(data.recent_recipes);
     fillSettings(data.settings);
     const base = (data.settings.public_url || location.origin).replace(/\/$/, '');
     const redir = document.getElementById('admin-google-redirect');
@@ -111,32 +110,6 @@
       </div>`).join('');
   }
 
-  function renderRecipes(rows) {
-    const body = document.querySelector('#admin-recipes tbody');
-    if (!body) return;
-    if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="5" class="ing-hint">No recipes.</td></tr>';
-      return;
-    }
-    body.innerHTML = rows.map((r) => `
-      <tr data-recipe="${r.id}">
-        <td><a href="/recipe/${r.id}" target="_blank">${esc(r.title)}</a>
-          ${r.category_name ? `<small>· ${esc(r.category_name)}</small>` : ''}</td>
-        <td>${esc(r.owner_email || 'household / global')}</td>
-        <td>${r.visibility === 'private'
-          ? '<span class="chip vis-chip vis-private">🔒 Private</span>'
-          : '<span class="chip vis-chip vis-public">🌍 Public</span>'}</td>
-        <td><small>${esc(r.created_at)}</small></td>
-        <td class="admin-actions">
-          <button class="btn btn-ghost btn-xs" data-ract="toggle_vis"
-            data-next="${r.visibility === 'private' ? 'public' : 'private'}">
-            ${r.visibility === 'private' ? 'Make public' : 'Make private'}</button>
-          <a class="btn btn-ghost btn-xs" href="/recipe/${r.id}/edit" target="_blank">Edit</a>
-          <button class="btn btn-danger btn-xs" data-ract="delete_recipe">Delete</button>
-        </td>
-      </tr>`).join('');
-  }
-
   function fillSettings(s) {
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val == null ? '' : val; };
     set('s-public_url', s.public_url);
@@ -183,30 +156,16 @@
 
     if (btn.dataset.ract) {
       const report = btn.closest('[data-report]');
-      const recipeRow = btn.closest('[data-recipe]');
       const act = btn.dataset.ract;
+      if (!report) return;
       try {
-        if (report) {
-          if (act === 'resolve') {
-            await api(`/api/admin/reports/${report.dataset.report}/resolve`, { method: 'POST' });
-          } else if (act === 'delete') {
-            if (!confirm('Delete this report?')) return;
-            await api(`/api/admin/reports/${report.dataset.report}/delete`, { method: 'POST' });
-          }
-          flash('Updated.'); load();
-        } else if (recipeRow) {
-          const id = recipeRow.dataset.recipe;
-          if (act === 'toggle_vis') {
-            await api(`/api/recipes/${id}/visibility`, {
-              method: 'POST', body: JSON.stringify({ visibility: btn.dataset.next }),
-            });
-          } else if (act === 'delete_recipe') {
-            if (!confirm('Delete this recipe? This cannot be undone.')) return;
-            const res = await fetch(`/recipe/${id}/delete`, { method: 'POST', redirect: 'manual' });
-            if (res.type !== 'opaqueredirect' && !res.ok) throw new Error('Could not delete recipe');
-          }
-          flash('Updated.'); load();
+        if (act === 'resolve') {
+          await api(`/api/admin/reports/${report.dataset.report}/resolve`, { method: 'POST' });
+        } else if (act === 'delete') {
+          if (!confirm('Delete this report?')) return;
+          await api(`/api/admin/reports/${report.dataset.report}/delete`, { method: 'POST' });
         }
+        flash('Updated.'); load();
       } catch (err) { flash(String(err.message || err), 'error'); }
     }
   });

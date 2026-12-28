@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Admin · Recipes{% endblock %}
+{% block content %}
+<nav class="crumbs">
+  <a href="{{ url_for('admin_page') }}">← Admin</a>
+</nav>
+
+<div class="admin-head">
+  <div>
+    <h1 class="admin-title">🍽 Recipes</h1>
+    <p class="ing-hint">Every recipe in the cookbook. Search, change sharing, edit or delete.</p>
+  </div>
+  <div class="admin-head-actions">
+    <button class="btn btn-ghost btn-sm" id="admin-recipes-refresh" type="button">↻ Refresh</button>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_page') }}">← Dashboard</a>
+  </div>
+</div>
+
+<div class="admin-stats" id="admin-recipe-stats">
+  <div class="card admin-stat"><span>…</span><small>Loading</small></div>
+</div>
+
+<div id="admin-flash" class="notice" hidden></div>
+
+<section class="card admin-section">
+  <div class="admin-recipes-top">
+    <h2 class="planner-title">All recipes</h2>
+    <input id="admin-recipe-search" type="search" placeholder="Search title, owner or category…"
+           aria-label="Search recipes" autocomplete="off">
+  </div>
+  <div class="admin-table-wrap">
+    <table class="admin-table" id="admin-recipes-all">
+      <thead><tr><th>Recipe</th><th>Owner</th><th>Sharing</th><th>Created</th><th>Actions</th></tr></thead>
+      <tbody><tr><td colspan="5" class="ing-hint">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='admin_recipes.js') }}?v={{ app_version }}"></script>
+{% endblock %}

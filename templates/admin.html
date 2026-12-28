@@ -34,14 +34,12 @@
   <div id="admin-reports"><p class="ing-hint">Loading…</p></div>
 </section>
 
-<section class="card admin-section">
-  <h2 class="planner-title">🍽 Recent recipes</h2>
-  <div class="admin-table-wrap">
-    <table class="admin-table" id="admin-recipes">
-      <thead><tr><th>Recipe</th><th>Owner</th><th>Visibility</th><th>Created</th><th>Actions</th></tr></thead>
-      <tbody><tr><td colspan="5" class="ing-hint">Loading…</td></tr></tbody>
-    </table>
+<section class="card admin-section admin-link-card">
+  <div>
+    <h2 class="planner-title">🍽 Recipes</h2>
+    <p class="ing-hint">Browse and manage every recipe in the cookbook — search, change sharing, edit or delete.</p>
   </div>
+  <a class="btn btn-ghost" href="{{ url_for('admin_recipes_page') }}">Open recipes →</a>
 </section>
 
 <section class="card admin-section">
