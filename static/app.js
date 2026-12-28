@@ -1304,20 +1304,30 @@ if (document.getElementById('shop-list')) {
       return cv.toDataURL('image/jpeg', 0.9);
     }
 
+    let scanAiCooldownUntil = 0;
     async function scanAiCandidates() {
+      if (Date.now() < scanAiCooldownUntil) return null;
       const url = scanGrabColorUrl();
       if (!url) return null;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 8000);
       try {
         const r = await fetch('/api/ocr/vision', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ image: url, hint: (scanTarget && scanTarget.name) || '' }),
+          signal: ctl.signal,
         });
+        if (!r.ok) { scanAiCooldownUntil = Date.now() + 60000; return null; }
         const d = await r.json();
-        if (!d || !d.ok || !d.result || d.result.price == null) return null;
+        if (!d || !d.ok) { scanAiCooldownUntil = Date.now() + 60000; return null; }
+        if (!d.result || d.result.price == null) return null;
         return [{ value: d.result.price, raw: d.result.raw || '' }];
       } catch (e) {
+        scanAiCooldownUntil = Date.now() + 60000;
         return null;
+      } finally {
+        clearTimeout(timer);
       }
     }
 
@@ -1432,33 +1442,52 @@ if (document.getElementById('shop-list')) {
       try {
         if (!scanStream) scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
       } catch (e) {
-        scanSetMsg('Camera unavailable — needs HTTPS.');
+        const name = e && e.name;
+        if (name === 'NotAllowedError') scanSetMsg('Camera permission blocked — allow camera access in your browser settings, or type the barcode below.');
+        else if (name === 'NotFoundError') scanSetMsg('No camera found — type the barcode below.');
+        else scanSetMsg('Camera unavailable — needs HTTPS and camera permission.');
         return;
       }
+      if (!scanTarget || scanSheet.hidden) return;
       scanV.srcObject = scanStream;
       await scanV.play().catch(() => {});
-      if ('BarcodeDetector' in window) {
+      if (!scanTarget || scanSheet.hidden) return;
+      scanDet = null;
+      if (window.ChefaiBarcode) {
         try {
-          scanDet = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128', 'code_39', 'upc_e'] });
-        } catch (e) { scanDet = null; }
+          scanDet = await window.ChefaiBarcode.prepare();
+        } catch (e) {
+          scanDet = null;
+        }
       }
-      scanSetMsg(`Scanning for ${scanTarget.name}…`);
+      if (!scanTarget || scanSheet.hidden) return;
+      scanSetMsg(scanDet ? `Scanning for ${scanTarget.name}…`
+        : 'Point the camera at the price tag, or type the barcode below (barcode reader unavailable).');
       scanRaf = requestAnimationFrame(scanLoop);
     }
 
+    let scanLoopBusy = false, scanLastDetect = 0;
     async function scanLoop() {
       scanRaf = 0;
       if (scanSheet.hidden) return;
-      if (scanBusy || !scanResult.hidden || !scanDet || ++scanFrame % 3 !== 0) { scanRaf = requestAnimationFrame(scanLoop); return; }
+      scanRaf = requestAnimationFrame(scanLoop);
+      if (scanLoopBusy || scanBusy || !scanResult.hidden || !scanDet) return;
+      const now = Date.now();
+      if (now - scanLastDetect < 180) return;
+      scanLastDetect = now;
+      scanLoopBusy = true;
       try {
         const codes = await scanDet.detect(scanV);
         if (scanSheet.hidden || scanBusy || !scanResult.hidden) return;
-        for (const b of codes) {
+        for (const b of (codes || [])) {
           const c = String(b.rawValue).trim();
           if (/^[0-9]{8,14}$/.test(c) && c !== scanLast) { scanLast = c; scanLookup(c); break; }
         }
-      } catch (e) { /* transient frame error */ }
-      scanRaf = requestAnimationFrame(scanLoop);
+      } catch (e) {
+        /* transient frame error */
+      } finally {
+        scanLoopBusy = false;
+      }
     }
 
     async function scanLookup(code) {

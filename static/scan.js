@@ -1,4 +1,5 @@
-/* Scan & price-OCR for the trolley flow. Barcodes via BarcodeDetector;
+/* Scan & price-OCR for the trolley flow. Barcodes via the shared
+   ChefaiBarcode helper (self-hosted ZXing fallback, works on phones);
    price text on-device via Tesseract.js WASM. When the server has a
    VISION_API_KEY configured, price reads go through the server's /api/ocr/vision
    (Gemini) first and fall back to Tesseract — so a shelf-tag crop is uploaded
@@ -63,25 +64,42 @@ function buzz(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch (e
 
 async function startCamera() {
   if (stream) return;
+  startBtn.disabled = true;
+  setStatus('Opening camera…');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    startBtn.disabled = false;
+    setStatus('This browser cannot access the camera — open the page in Chrome or Brave over HTTPS.');
+    return;
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
   } catch (e) {
-    setStatus('Camera unavailable — needs HTTPS. Check you are on the https://…ts.net address.');
+    startBtn.disabled = false;
+    const name = e && e.name;
+    if (name === 'NotAllowedError') setStatus('Camera permission blocked — allow camera access for this site in your browser, then try again.');
+    else if (name === 'NotFoundError') setStatus('No camera found on this device.');
+    else setStatus('Camera unavailable — needs HTTPS and camera permission.');
     return;
   }
   video.srcObject = stream;
   await video.play().catch(() => {});
+  startBtn.textContent = '📷 Camera on';
   setStatus('Scanning… point at a shelf-price tag or a barcode.');
-  if ('BarcodeDetector' in window) {
-    try { detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128', 'code_39', 'upc_e'] }); }
-    catch (e) { detector = null; setStatus('Barcode library failed — prices still auto-read.'); }
-  } else {
-    setStatus('This browser cannot scan barcodes — price tags are still auto-read.');
-  }
   readPriceBtn.disabled = false;
   ensureWorker();
   schedulePrice();
   tick();
+  if (window.ChefaiBarcode) {
+    window.ChefaiBarcode.prepare().then((scanner) => {
+      detector = scanner;
+    }).catch(() => {
+      detector = null;
+      setStatus('Barcode scanner failed to load — price tags are still auto-read.');
+    });
+  } else {
+    detector = null;
+    setStatus('Barcode scanner unavailable — price tags are still auto-read.');
+  }
 }
 
 let priceTimer = 0, ocrStartTs = 0, ocrCycles = 0;
@@ -103,19 +121,23 @@ function schedulePrice() {
   }, 2500);
 }
 
-function tick(ts) {
+let lastDetectAt = 0, detectBusy = false;
+function tick() {
   if (!video.srcObject) return;
-  if (detector) detectLoop();
+  if (detector && !detectBusy && Date.now() - lastDetectAt >= 180) {
+    lastDetectAt = Date.now();
+    detectLoop();
+  }
   requestAnimationFrame(tick);
 }
 
-let frameNo = 0;
 async function detectLoop() {
-  if (ocrBusy || !prodCard.hidden || ++frameNo % 3 !== 0) return;
+  if (detectBusy || ocrBusy || !prodCard.hidden || !detector) return;
+  detectBusy = true;
   try {
     const barcodes = await detector.detect(video);
     if (ocrBusy || !prodCard.hidden) return;
-    for (const b of barcodes) {
+    for (const b of (barcodes || [])) {
       const code = String(b.rawValue).trim();
       if (/^[0-9]{8,14}$/.test(code) && code !== lastCode) {
         lastCode = code;
@@ -123,7 +145,11 @@ async function detectLoop() {
         return;
       }
     }
-  } catch (e) { /* transient frame error — ignore */ }
+  } catch (e) {
+    /* transient frame error — ignore */
+  } finally {
+    detectBusy = false;
+  }
 }
 
 async function lookupBarcode(code) {
@@ -202,21 +228,31 @@ function grabColorFrameUrl() {
   return cv.toDataURL('image/jpeg', 0.9);
 }
 
+let aiCooldownUntil = 0;
 async function aiPriceCandidates() {
+  if (Date.now() < aiCooldownUntil) return null;
   const url = grabColorFrameUrl();
   if (!url) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
   try {
     const r = await fetch('/api/ocr/vision', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: url, hint: (current && current.name) || '' }),
+      signal: ctl.signal,
     });
+    if (!r.ok) { aiCooldownUntil = Date.now() + 60000; return null; }
     const d = await r.json();
-    if (!d || !d.ok || !d.result || d.result.price == null) return null;
+    if (!d || !d.ok) { aiCooldownUntil = Date.now() + 60000; return null; }
+    if (!d.result || d.result.price == null) return null;
     const conf = Math.max(0, Math.min(10, (d.result.confidence || 0) * 10));
     return [{ value: d.result.price, strength: 100, conf, raw: d.result.raw || '' }];
   } catch (e) {
+    aiCooldownUntil = Date.now() + 60000;
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -435,7 +471,7 @@ trolleyAdd.addEventListener('click', async () => {
   }
 });
 
-readPriceBtn.addEventListener('click', readPrice);
+readPriceBtn.addEventListener('click', () => readPrice(false));
   const ocrReportBtn = document.getElementById('ocr-report');
   if (ocrReportBtn) ocrReportBtn.addEventListener('click', () => {
     reportBadOcr('scan', (current && current.name) || '', lastRawOcrText, lastRawOcrChips)
@@ -465,7 +501,8 @@ $('loose-add').addEventListener('click', async () => {
 });
 
 startBtn.addEventListener('click', startCamera);
-if (!('BarcodeDetector' in window)) setStatus('Camera/scan needs HTTPS. Use the https://…ts.net address.');
 
-/* make sure the video area is a valid secure-context check early */
-if (!window.isSecureContext) setStatus('Not a secure context — camera will be blocked. Open via https://…ts.net');
+/* Camera APIs require a secure context; show a useful hint instead of
+   blaming barcode support (native barcode detection is absent on phones). */
+if (!window.isSecureContext) setStatus('Camera needs an HTTPS connection.');
+else if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) setStatus('This browser cannot access the camera — open the page in Chrome or Brave.');

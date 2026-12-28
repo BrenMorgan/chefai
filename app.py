@@ -3334,7 +3334,25 @@ def ocr_report():
     return jsonify({"ok": True})
 
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest").strip() or "gemini-flash-lite-latest"
+# Model aliases can be temporarily overloaded (503) or retired; if the
+# configured/default model fails, try these fast vision-capable fallbacks.
+_GEMINI_FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+)
+
+
+def _gemini_models():
+    out = []
+    for model in (GEMINI_MODEL,) + _GEMINI_FALLBACK_MODELS:
+        model = (model or "").strip()
+        if model and model not in out:
+            out.append(model)
+    return out
 
 
 def _parse_vision_payload(data):
@@ -3357,9 +3375,9 @@ def _parse_vision_payload(data):
 
 
 def _gemini_vision_read(mime, b64, img, hint):  # noqa: E501
-    """Send a shelf-tag photo to Gemini Flash and return {"price", "unit",
-    "raw", "confidence"}. Raises RuntimeError on upstream failure."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={VISION_API_KEY}"
+    """Send a shelf-tag photo to a Gemini vision model and return {"price",
+    "unit", "raw", "confidence"}. Tries fallback models on overload/errors.
+    Raises RuntimeError on upstream failure."""
     prompt = (
         "Read the supermarket shelf price tag in this photo. Return ONLY JSON "
         "with exactly these fields:\n"
@@ -3386,41 +3404,66 @@ def _gemini_vision_read(mime, b64, img, hint):  # noqa: E501
         },
     }
     headers = {"Content-Type": "application/json"}
-    try:
-        if cffi_requests is not None:
-            r = cffi_requests.post(url, json=body, headers=headers, timeout=25)
-        else:
-            r = requests.post(url, json=body, headers=headers, timeout=25)
-        r.raise_for_status()
-    except Exception as e:
-        raise RuntimeError("vision API unreachable: %s" % e)
-    data = r.json()
-    cands = (data.get("candidates") or [])
-    if not cands:
-        raise RuntimeError("vision API returned no candidates")
-    text = (cands[0].get("content") or {}).get("parts") or []
-    txt = "".join((p.get("text") or "") for p in text) or "{}"
-    try:
-        inner = txt.strip()
-        if inner.startswith("```"):
-            inner = re.sub(r"^```[a-zA-Z]*\s*", "", inner)
-            inner = re.sub(r"\s*```$", "", inner)
-        out = json.loads(inner)
-    except Exception as e:
-        raise RuntimeError("vision API: bad JSON: %s" % e)
-    price = out.get("price")
-    if price is None:
-        return {"price": None, "unit": "", "raw": str(out.get("raw") or "").strip(), "confidence": 0.0}
-    try:
-        price = float(price)
-    except (TypeError, ValueError):
-        raise RuntimeError("vision API: non-numeric price %r" % price)
-    return {
-        "price": round(price, 2),
-        "unit": str(out.get("unit") or "").strip()[:20],
-        "raw": str(out.get("raw") or "").strip()[:300],
-        "confidence": float(out.get("confidence") or 0.0),
-    }
+    last_err = "vision API unreachable"
+    deadline = time.monotonic() + 14.0
+    for model in _gemini_models():
+        remaining = deadline - time.monotonic()
+        if remaining <= 1.0:
+            break
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={VISION_API_KEY}"
+        )
+        try:
+            r = requests.post(
+                url, json=body, headers=headers,
+                timeout=(min(4.0, remaining), min(8.0, remaining)),
+            )
+        except Exception as e:
+            last_err = "vision API unreachable: %s" % e
+            continue
+        if r.status_code != 200:
+            last_err = "vision API HTTP %s" % r.status_code
+            # Bad key / forbidden won't improve on another model.
+            if r.status_code in (400, 401, 403):
+                break
+            continue
+        try:
+            data = r.json()
+            cands = (data.get("candidates") or [])
+            if not cands:
+                last_err = "vision API returned no candidates"
+                continue
+            text = (cands[0].get("content") or {}).get("parts") or []
+            txt = "".join((p.get("text") or "") for p in text) or "{}"
+            inner = txt.strip()
+            if inner.startswith("```"):
+                inner = re.sub(r"^```[a-zA-Z]*\s*", "", inner)
+                inner = re.sub(r"\s*```$", "", inner)
+            out = json.loads(inner)
+            price = out.get("price")
+            if price is None:
+                return {
+                    "price": None,
+                    "unit": "",
+                    "raw": str(out.get("raw") or "").strip(),
+                    "confidence": 0.0,
+                }
+            try:
+                price = float(price)
+            except (TypeError, ValueError):
+                last_err = "vision API: non-numeric price %r" % price
+                continue
+            return {
+                "price": round(price, 2),
+                "unit": str(out.get("unit") or "").strip()[:20],
+                "raw": str(out.get("raw") or "").strip()[:300],
+                "confidence": float(out.get("confidence") or 0.0),
+            }
+        except Exception as e:
+            last_err = "vision API: bad response: %s" % e
+            continue
+    raise RuntimeError(last_err)
 
 
 @app.route("/api/ocr/vision", methods=["POST"])
@@ -4316,7 +4359,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.17.0", "categories": fetch_categories(),
+    return {"app_version": "1.17.1", "categories": fetch_categories(),
             "donate_url": donate_link(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,

@@ -390,6 +390,51 @@ def test_scan_unknown_barcode(client, monkeypatch):
     assert r.get_json()["ok"] is False
 
 
+def test_scan_page_loads_phone_barcode_decoder(client):
+    login(client)
+    root = Path(__file__).resolve().parent.parent
+    html = client.get("/scan").get_data(as_text=True)
+    assert "barcode.js" in html
+    assert "scan.js" in html
+    assert client.get("/static/barcode.js").status_code == 200
+    assert client.get("/static/vendor/zxing.min.js").status_code == 200
+    assert (root / "static" / "vendor" / "zxing.min.js").stat().st_size > 100000
+    # The native BarcodeDetector API is missing on Android browsers; scan.js
+    # must not rely on it alone.
+    assert "BarcodeDetector" not in (root / "static" / "scan.js").read_text()
+    shop = client.get("/shopping").get_data(as_text=True)
+    assert "barcode.js" in shop
+
+
+def test_vision_route_falls_back_when_primary_model_overloaded(monkeypatch):
+    monkeypatch.setattr(appmod, "VISION_API_KEY", "fake-key")
+    monkeypatch.setattr(appmod, "GEMINI_MODEL", "overloaded-model")
+    calls = []
+
+    class Resp:
+        def __init__(self, status, text=""):
+            self.status_code = status
+            self.text = text
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [
+                {"text": '{"price": 4.25, "unit": "each", "raw": "$4.25", "confidence": 0.9}'}
+            ]}}]}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append(url)
+        if "overloaded-model" in url:
+            return Resp(503, "busy")
+        return Resp(200)
+
+    monkeypatch.setattr(appmod.requests, "post", fake_post)
+    out = appmod._gemini_vision_read("image/jpeg", "AAAA", b"x", "")
+    assert out["price"] == 4.25 and out["raw"] == "$4.25"
+    assert len(calls) == 2
+    assert "overloaded-model" in calls[0]
+    assert "gemini-3.5-flash-lite" in calls[1]
+
+
 def _global_names(src):
     names = set()
     for line in src.splitlines():
