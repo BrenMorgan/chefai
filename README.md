@@ -116,3 +116,13 @@ tests/            smoke tests (run with pytest)
 - Release: `bash scripts/release.sh` — bumps the version in `app.py`,
   commits, tags `vX.Y.Z` and pushes. CI runs automatically on every push.
 - Runtime data (`recipes.db`, `uploads/`, `.env`, `.secret`) is git-ignored.
+
+## Open source
+
+Chefai is free and open-source software, released under the
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You are free to
+use, study, share and improve it. If you run a modified version as a network
+service, the AGPL asks you to make your modified source available to its users
+too. No adverts, no tracking, no paywalls.
+
+Source code: <https://github.com/BrenMorgan/chefai>

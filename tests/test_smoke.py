@@ -36,7 +36,8 @@ def test_auth_required(client):
     assert "Add to Home Screen" in html
     assert "Install Chefai" in html
     assert "meal planner" in html.lower()
-    assert "Free to use, with no adverts." in html
+    assert "Free and open source, with no adverts." in html
+    assert "https://github.com/BrenMorgan/chefai" in html
     assert "Get started free" not in html
     assert "manifest.webmanifest" in html
     assert client.get("/api/recipes").status_code == 401
