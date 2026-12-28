@@ -1537,3 +1537,27 @@ body.az-active.az-wide .wrap { padding-right: 44px; }
 }
 .default-vis-sec { margin-top: 14px; }
 .default-vis-seg { flex-wrap: wrap; }
+
+/* Recipe card sharing indicator (replaces the old quick-add cart button) */
+.rcard { padding-right: 18px; }
+.rcard h2 { padding-right: 96px; }
+.rcard-vis {
+  position: absolute; top: 14px; right: 14px; z-index: 1;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 10px; border-radius: 999px;
+  font-size: .74rem; font-weight: 700; line-height: 1.1;
+  white-space: nowrap; cursor: default; pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+}
+.rcard-vis.vis-private {
+  background: color-mix(in srgb, var(--card) 86%, #e25c5c);
+  color: #f19b9b; border: 1px solid rgba(226, 92, 92, .4);
+}
+.rcard-vis.vis-public {
+  background: color-mix(in srgb, var(--card) 86%, #57b26e);
+  color: #9fe0b0; border: 1px solid rgba(87, 178, 110, .4);
+}
+@media (max-width: 480px) {
+  .rcard h2 { padding-right: 90px; }
+  .rcard-vis { top: 12px; right: 12px; padding: 4px 8px; font-size: .7rem; }
+}

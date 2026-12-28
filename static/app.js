@@ -593,25 +593,17 @@ if (document.getElementById('recipes')) {
       box.appendChild(im);
       a.appendChild(box);
     }
-    const badge = el('button', 'badge', '🛒');
-    badge.title = 'Add ingredients to shopping list';
-    badge.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      addRecipeToShopping(r.id, r.title);
-    });
+    const isPrivate = r.visibility === 'private';
+    const vis = el('span', 'rcard-vis ' + (isPrivate ? 'vis-private' : 'vis-public'),
+      isPrivate ? '🔒 Private' : '🌍 Shared');
+    vis.setAttribute('aria-label', isPrivate ? 'Private recipe' : 'Shared recipe');
     const title = el('h2', null, r.title);
-    if (r.visibility === 'private') {
-      const lock = el('span', 'chip vis-chip vis-private', '🔒 Private');
-      title.appendChild(document.createTextNode(' '));
-      title.appendChild(lock);
-    }
     const cat = el('div', 'meta');
     cat.appendChild(el('span', 'chip chip-tag', `${catEmoji(r.category_name, r.category_emoji)} ${r.category_name}`));
     const metaRow = el('div', 'meta');
     metaRow.appendChild(el('span', null, `🛍 ${r.ingredient_count} ingredients`));
     metaRow.appendChild(el('span', null, `⏱ ${timeFmt(r.prep_time, r.cook_time)}`));
-    a.appendChild(badge);
+    a.appendChild(vis);
     a.appendChild(title);
     a.appendChild(cat);
     a.appendChild(metaRow);
