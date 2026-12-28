@@ -1445,3 +1445,15 @@ html.help-open, html.help-open body { overflow: hidden; }
   @keyframes helpIn { from { transform: translateX(24px); opacity: .6; } to { transform: none; opacity: 1; } }
   .help-messages { min-height: 0; }
 }
+
+/* Recipe page hero heading + add button */
+.hero-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 14px; flex-wrap: wrap;
+  margin: 4px 0 14px;
+}
+.hero-head h1 { margin: 0; }
+.btn-add-recipe { flex: 0 0 auto; white-space: nowrap; }
+@media (min-width: 1000px) {
+  .hero-head { margin-bottom: 18px; }
+}
