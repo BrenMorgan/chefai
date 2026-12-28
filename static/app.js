@@ -361,25 +361,26 @@ if (document.getElementById('recipes')) {
   const state = { q: '', cat: '', sort: localStorage.getItem('recipesSort') || 'name' };
   const cardsEl = document.getElementById('recipes');
   const countEl = document.getElementById('count');
-  const chipsEl = document.getElementById('chips');
+  const catEl = document.getElementById('category');
   const searchEl = document.getElementById('search');
   const sortEl = document.getElementById('sort');
   sortEl.value = state.sort;
   const cats = window.INIT_CATEGORIES || [];
 
-  function renderCatChips() {
-    chipsEl.innerHTML = '';
+  function renderCatOptions() {
+    catEl.innerHTML = '';
+    const all = el('option', null, '🍽️ Recipes');
+    all.value = '';
+    catEl.appendChild(all);
     cats.forEach((c) => {
       const emoji = catEmoji(c.name, c.emoji);
-      const b = el('button', `chip${state.cat === c.name ? ' on' : ''}`, `${emoji} ${c.name}`);
-      b.addEventListener('click', () => {
-        state.cat = state.cat === c.name ? '' : c.name;
-        chipsEl.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
-        if (state.cat) b.classList.add('on');
-        load();
-      });
-      chipsEl.appendChild(b);
+      const opt = el('option', null, `${emoji} ${c.name}`);
+      opt.value = c.name;
+      catEl.appendChild(opt);
     });
+    // If the selected category disappeared, fall back to all recipes.
+    if (state.cat && !cats.some((c) => c.name === state.cat)) state.cat = '';
+    catEl.value = state.cat;
   }
 
   function refreshCategories() {
@@ -388,7 +389,7 @@ if (document.getElementById('recipes')) {
       .then((list) => {
         cats.length = 0;
         (list || []).forEach((c) => cats.push(c));
-        renderCatChips();
+        renderCatOptions();
         return cats;
       });
   }
@@ -414,6 +415,10 @@ if (document.getElementById('recipes')) {
   sortEl.addEventListener('change', () => {
     state.sort = sortEl.value;
     localStorage.setItem('recipesSort', state.sort);
+    load();
+  });
+  catEl.addEventListener('change', () => {
+    state.cat = catEl.value;
     load();
   });
 
@@ -645,8 +650,8 @@ if (document.getElementById('recipes')) {
       });
   }
 
-  if (chipsEl.dataset.default) { state.cat = chipsEl.dataset.default; }
-  refreshCategories().catch(() => renderCatChips());
+  renderCatOptions();
+  refreshCategories().catch(() => renderCatOptions());
   load();
 }
 

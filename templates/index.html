@@ -9,19 +9,25 @@
   </div>
 </section>
 
-<section class="chips" id="chips" role="toolbar" aria-label="Filter by category"></section>
-
 <div class="list-toolbar">
-  <label class="sort-wrap" for="sort">
-    <span>Sort</span>
-    <select id="sort">
-      <option value="name">A–Z</option>
-      <option value="newest">Newest</option>
-      <option value="oldest">Oldest</option>
-      <option value="time">Quickest</option>
-      <option value="category">Category</option>
-    </select>
-  </label>
+  <div class="toolbar-filters">
+    <label class="sort-wrap" for="category">
+      <span>Category</span>
+      <select id="category" aria-label="Filter by category">
+        <option value="">🍽️ Recipes</option>
+      </select>
+    </label>
+    <label class="sort-wrap" for="sort">
+      <span>Sort</span>
+      <select id="sort">
+        <option value="name">A–Z</option>
+        <option value="newest">Newest</option>
+        <option value="oldest">Oldest</option>
+        <option value="time">Quickest</option>
+        <option value="category">By category</option>
+      </select>
+    </label>
+  </div>
   <span id="count" class="count"></span>
 </div>
 
