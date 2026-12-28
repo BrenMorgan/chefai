@@ -619,8 +619,6 @@ if (document.getElementById('recipes')) {
   }
 
   const AZ_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
-  const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-                       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   let azEl = null, azBubble = null, azBubbleTimer = null, azDragId = null;
   let azTargets = new Map();
   let azCurKey = '';
@@ -630,12 +628,6 @@ if (document.getElementById('recipes')) {
     const folded = String(title || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const m = folded.match(/[a-z]/);
     return m ? m[0].toUpperCase() : '#';
-  }
-
-  function recipeTimeParts(r) {
-    const m = String(r.created_at || '').match(/^(\d{4})-(\d{2})/);
-    if (!m) return { year: '', month: 0 };
-    return { year: m[1], month: parseInt(m[2], 10) };
   }
 
   function scrollToAz(key, smooth) {
@@ -798,58 +790,27 @@ if (document.getElementById('recipes')) {
         }
         const frag = document.createDocumentFragment();
         const indexItems = [];
-        const indexSeen = new Set();
         if (state.sort === 'category') {
           frag.appendChild(catGroup(rows));
         } else {
-          const timeSort = state.sort === 'newest' || state.sort === 'oldest';
-          const letterSort = state.sort === 'name' || state.sort === 'time';
-          let multiYear = false;
-          if (timeSort) {
-            const years = new Set();
-            rows.forEach((r) => {
-              const p = recipeTimeParts(r);
-              if (p.year) years.add(p.year);
-            });
-            multiYear = years.size > 1;
-          }
+          // All non-category sorts (A–Z, Quickest, Newest, Oldest) keep their
+          // own order but share the A–Z letter index sidebar.
           const letterTargets = new Map();
           rows.forEach((r) => {
             const c = card(r);
-            if (letterSort) {
-              const L = recipeLetter(r.title);
-              if (!letterTargets.has(L)) letterTargets.set(L, c);
-            } else if (timeSort) {
-              const p = recipeTimeParts(r);
-              let key, label, bubble;
-              if (!p.year || !(p.month >= 1 && p.month <= 12)) {
-                key = 'unknown'; label = '—'; bubble = 'Date unknown';
-              } else if (multiYear) {
-                key = p.year; label = p.year; bubble = p.year;
-              } else {
-                key = p.year + '-' + String(p.month).padStart(2, '0');
-                label = MONTH_SHORT[p.month - 1];
-                bubble = label + ' ' + p.year;
-              }
-              if (!indexSeen.has(key)) {
-                indexSeen.add(key);
-                indexItems.push({ key, label, bubble, target: c });
-              }
-            }
+            const L = recipeLetter(r.title);
+            if (!letterTargets.has(L)) letterTargets.set(L, c);
             frag.appendChild(c);
           });
-          if (letterSort) {
-            AZ_LETTERS.forEach((L) => indexItems.push({
-              key: L, label: L, bubble: L, target: letterTargets.get(L) || null,
-            }));
-            if (letterTargets.has('#')) {
-              indexItems.push({ key: '#', label: '#', bubble: '#', target: letterTargets.get('#') });
-            }
+          AZ_LETTERS.forEach((L) => indexItems.push({
+            key: L, label: L, bubble: L, target: letterTargets.get(L) || null,
+          }));
+          if (letterTargets.has('#')) {
+            indexItems.push({ key: '#', label: '#', bubble: '#', target: letterTargets.get('#') });
           }
         }
         cardsEl.appendChild(frag);
-        const showIndex = state.sort === 'name' || state.sort === 'time' || indexItems.length > 1;
-        renderAzIndex(showIndex ? indexItems : null);
+        renderAzIndex(state.sort === 'category' ? null : indexItems);
       })
       .catch(() => {
         renderAzIndex(null);
