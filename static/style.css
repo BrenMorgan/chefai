@@ -1305,6 +1305,10 @@ textarea { resize: vertical; min-height: 140px; }
 @media (max-width: 520px) {
   .landing-brand { font-size: 1.6rem; gap: 11px; }
   .landing-logo { width: 46px; height: 46px; }
+  /* Phone header: brand on its own row, then two roomy equal-width actions. */
+  .landing-nav { flex-wrap: wrap; row-gap: 12px; padding: 14px 22px 0; }
+  .landing-nav-actions { width: 100%; gap: 10px; }
+  .landing-nav-actions .btn { flex: 1; justify-content: center; padding: 10px 14px; font-size: .92rem; }
 }
 .login-mark.small { font-size: 1.5rem; }
 .login-mark.small img { width: 36px; height: 36px; }

@@ -1,4 +1,4 @@
-const CACHE = 'recipe-box-v108';
+const CACHE = 'recipe-box-v109';
 const CORE = ['/static/style.css', '/static/app.js', '/static/scan.js', '/static/help.js', '/static/barcode.js', '/static/img/chefai-chef.jpg', '/static/img/chefai-logo.png'];
 
 self.addEventListener('install', (e) => {
