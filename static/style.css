@@ -1260,8 +1260,13 @@ textarea { resize: vertical; min-height: 140px; }
 .legacy-login summary { cursor: pointer; color: var(--text-dim); font-size: .88rem; }
 .legacy-login .auth-form { margin-top: 10px; }
 
-/* Landing page */
+/* Landing page keeps the original warm orange accent (the in-app default is purple). */
 .landing-body {
+  --accent: #e9643a;
+  --accent-rgb: 233, 100, 58;
+  --accent-tint: #e9a263;
+  --accent-tint-rgb: 233, 162, 99;
+  --bg-tint: #2a221a;
   min-height: 100vh;
   background: radial-gradient(1100px 560px at 82% -10%, rgba(233, 100, 58, .2) 0%, transparent 60%),
               radial-gradient(900px 500px at 0% 100%, rgba(233, 162, 99, .08) 0%, transparent 55%), var(--bg);

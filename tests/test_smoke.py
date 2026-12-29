@@ -1320,6 +1320,9 @@ def test_purple_is_default_theme():
     assert "theme: 'purple'" in app_js
     settings_js = (root / "static" / "settings.js").read_text()
     assert "theme: 'purple'" in settings_js
+    # The public landing page keeps its original orange accent.
+    landing_block = css.split(".landing-body {", 1)[1].split("}", 1)[0]
+    assert "--accent: #e9643a;" in landing_block
     # Every alternate theme is still present so Settings can switch.
     for name in ("orange", "blue", "green", "purple", "rose"):
         assert f"{name}:" in app_js
