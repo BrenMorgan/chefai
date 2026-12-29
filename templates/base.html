@@ -36,7 +36,7 @@
 </head>
 <body>
   <div class="print-head" aria-hidden="true">
-    <img class="print-logo" src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="">
+    <img class="print-logo" src="{{ url_for('static', filename='img/chefai-emblem.svg') }}?v={{ app_version }}" alt="">
     <div class="print-brand">
       <span class="print-name">Chefai</span>
       <span class="print-sub">{% block print_title %}{% endblock %}</span>
@@ -45,7 +45,7 @@
   </div>
 
   <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark"><img src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="" width="320" height="320"></span><span>Chefai</span><span class="ver-badge">V {{ app_version }}</span></a>
+    <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark"><img src="{{ url_for('static', filename='img/chefai-emblem.svg') }}?v={{ app_version }}" alt="" width="320" height="320"></span><span>Chefai</span><span class="ver-badge">V {{ app_version }}</span></a>
     <button class="btn topmenubtn{% if account and account.avatar %} has-avatar{% endif %}" id="topmenu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Menu" title="Menu">
       <span class="topmenubtn-glyph" aria-hidden="true">&#9776;</span>
       {% if account and account.avatar %}<img class="topmenubtn-avatar" src="{{ account.avatar }}" alt="" referrerpolicy="no-referrer" decoding="async">{% endif %}

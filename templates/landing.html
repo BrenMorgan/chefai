@@ -17,8 +17,8 @@
 <body class="landing-body">
   <header class="landing-nav">
     <a class="landing-brand" href="{{ url_for('index') }}">
-      <span class="login-mark small"><img src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="" width="320" height="320"></span>
-      <span>Chefai</span>
+      <img class="landing-logo" src="{{ url_for('static', filename='img/chefai-emblem.svg') }}?v={{ app_version }}" alt="" width="64" height="64">
+      <span class="landing-wordmark">Chef<span class="landing-wordmark-accent">ai</span></span>
     </a>
     <nav class="landing-nav-actions">
       <a class="btn btn-ghost" href="{{ url_for('login') }}">Sign in</a>

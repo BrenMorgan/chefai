@@ -69,10 +69,9 @@ a:hover { text-decoration: underline; }
   display: grid; place-items: center;
   width: 32px; height: 32px; padding: 0; overflow: hidden;
   border-radius: 50%;
-  background: var(--accent-soft); color: var(--accent);
+  background: transparent; color: var(--accent);
   font-size: 1.1rem;
-  border: 1px solid rgba(var(--accent-rgb), .45);
-  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .10);
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, .35));
 }
 .brand-mark img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .nav { margin-left: auto; display: flex; gap: 6px; }
@@ -963,8 +962,7 @@ textarea { resize: vertical; min-height: 140px; }
 .login-mark img {
   display: block; width: 78px; height: 78px; margin: 0 auto;
   border-radius: 50%; object-fit: cover;
-  border: 2px solid rgba(var(--accent-rgb), .55);
-  box-shadow: 0 0 0 6px rgba(var(--accent-rgb), .10);
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, .35));
 }
 .login-card h1 { margin: 0; font-size: 1.4rem; }
 .login-sub { margin: -6px 0 4px; color: var(--text-dim); font-size: .95rem; }
@@ -1285,12 +1283,27 @@ textarea { resize: vertical; min-height: 140px; }
   max-width: 1140px; margin: 0 auto; padding: 20px 22px;
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
 }
-.landing-brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.08rem; color: var(--text); }
-.login-mark.small { font-size: 1.5rem; }
-.login-mark.small img {
-  width: 36px; height: 36px; border-width: 1px; box-shadow: none;
-  border-color: rgba(var(--accent-rgb), .7);
+.landing-brand {
+  display: flex; align-items: center; gap: 14px;
+  font-weight: 850; font-size: 1.75rem; letter-spacing: -.7px; line-height: 1;
+  color: var(--text);
 }
+.landing-brand:hover { text-decoration: none; }
+.landing-logo {
+  display: block; width: 48px; height: 48px; flex: none;
+  filter: drop-shadow(0 5px 12px rgba(0, 0, 0, .35));
+}
+.landing-wordmark { color: var(--text); }
+.landing-wordmark-accent {
+  background: linear-gradient(180deg, #ffb07c 0%, #e9643a 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+@media (max-width: 520px) {
+  .landing-brand { font-size: 1.45rem; gap: 10px; }
+  .landing-logo { width: 40px; height: 40px; }
+}
+.login-mark.small { font-size: 1.5rem; }
+.login-mark.small img { width: 36px; height: 36px; }
 .landing-nav-actions { display: flex; gap: 8px; align-items: center; }
 .landing-main { max-width: 1140px; margin: 0 auto; padding: 20px 22px 60px; }
 .landing-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 34px; align-items: center; padding: 42px 0 54px; }
