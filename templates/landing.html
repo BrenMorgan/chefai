@@ -20,12 +20,6 @@
       <img class="landing-logo" src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="" width="370" height="370">
       <span class="landing-wordmark">Chef<span class="landing-wordmark-accent">ai</span></span>
     </a>
-    <nav class="landing-nav-actions">
-      <a class="btn btn-ghost" href="{{ url_for('login') }}">Sign in</a>
-      {% if registration_open %}
-      <a class="btn btn-primary" href="{{ url_for('register') }}">Create account</a>
-      {% endif %}
-    </nav>
   </header>
 
   <main class="landing-main">

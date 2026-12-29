@@ -1283,7 +1283,7 @@ textarea { resize: vertical; min-height: 140px; }
 }
 .landing-nav {
   max-width: 1140px; margin: 0 auto; padding: 20px 22px;
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  display: flex; align-items: center; gap: 14px;
 }
 .landing-brand {
   display: flex; align-items: center; gap: 15px;
@@ -1305,14 +1305,9 @@ textarea { resize: vertical; min-height: 140px; }
 @media (max-width: 520px) {
   .landing-brand { font-size: 1.6rem; gap: 11px; }
   .landing-logo { width: 46px; height: 46px; }
-  /* Phone header: brand on its own row, then two roomy equal-width actions. */
-  .landing-nav { flex-wrap: wrap; row-gap: 12px; padding: 14px 22px 0; }
-  .landing-nav-actions { width: 100%; gap: 10px; }
-  .landing-nav-actions .btn { flex: 1; justify-content: center; padding: 10px 14px; font-size: .92rem; }
 }
 .login-mark.small { font-size: 1.5rem; }
 .login-mark.small img { width: 36px; height: 36px; }
-.landing-nav-actions { display: flex; gap: 8px; align-items: center; }
 .landing-main { max-width: 1140px; margin: 0 auto; padding: 20px 22px 60px; }
 .landing-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 34px; align-items: center; padding: 42px 0 54px; }
 .landing-kicker { display: inline-block; padding: 5px 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: .82rem; font-weight: 700; letter-spacing: .3px; }
