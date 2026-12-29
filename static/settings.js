@@ -1,6 +1,6 @@
 (function () {
   const KEY = 'shop_settings';
-  const DEF = { units: 'metric', theme: 'orange', currency: 'NZD' };
+  const DEF = { units: 'metric', theme: 'purple', currency: 'NZD' };
   const groups = document.querySelectorAll('[data-setting]');
 
   function load() {

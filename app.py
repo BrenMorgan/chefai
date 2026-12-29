@@ -284,10 +284,10 @@ SEED_RECIPES = [
 
 # Ordered shopping-list food groups (aisle order), used to auto-categorise items.
 SHOP_THEME_PRESETS = [
+    ("purple", "#9b6ae9"),
     ("orange", "#e9643a"),
     ("blue", "#3a8de9"),
     ("green", "#4caf6a"),
-    ("purple", "#9b6ae9"),
     ("rose", "#e95a8d"),
 ]
 SHOP_CURRENCIES = ["NZD", "AUD", "USD", "GBP", "EUR", "CAD"]
@@ -566,19 +566,18 @@ _DEFAULT_VISIBILITY_CHOICES = ("private", "shared", "ask")
 def default_visibility_setting():
     """Preference for newly added recipes: 'private', 'shared' or 'ask'.
 
-    Registered accounts store it on their user row (default private); the
-    legacy shared-household login stores it in app_settings (default shared),
-    matching the behaviour before this setting existed.
+    Shared is the default for both registered accounts and the legacy
+    shared-household login. Accounts can still choose private or ask.
     """
     user = current_user()
     if user is not None:
-        raw = user.get("default_visibility") or "private"
-        fallback = "private"
+        raw = user.get("default_visibility") or "shared"
+        fallback = "shared"
     elif legacy_session_active():
         raw = get_setting("legacy_default_visibility") or "shared"
         fallback = "shared"
     else:
-        return "private"
+        return "shared"
     val = str(raw).strip().lower()
     if val == "public":
         val = "shared"
@@ -606,20 +605,60 @@ def safe_next(raw, default=None):
     return default or url_for("index")
 
 
+def recipe_viewer_key():
+    """Stable key for per-user recipe hides, or None for signed-out visitors."""
+    user = current_user()
+    if user is not None:
+        return f"user:{user['id']}"
+    if legacy_session_active():
+        return "legacy"
+    return None
+
+
+def is_recipe_hidden(recipe_id, viewer_key=None):
+    """True when this viewer previously removed the recipe from their box."""
+    if recipe_id is None:
+        return False
+    key = recipe_viewer_key() if viewer_key is None else viewer_key
+    if key is None:
+        return False
+    row = get_db().execute(
+        "SELECT 1 FROM recipe_hides WHERE recipe_id = ? AND viewer_key = ?",
+        (recipe_id, key),
+    ).fetchone()
+    return row is not None
+
+
 def recipe_visibility_sql(alias="r"):
     """SQL predicate + params limiting recipes to what the current viewer may see."""
+    key = recipe_viewer_key()
+    hide_sql, hide_params = "", []
+    if key is not None:
+        hide_sql = (
+            f" AND NOT EXISTS (SELECT 1 FROM recipe_hides rh"
+            f" WHERE rh.recipe_id = {alias}.id AND rh.viewer_key = ?)"
+        )
+        hide_params = [key]
     if is_admin():
-        return "1=1", []
+        return "1=1" + hide_sql, hide_params
     if not is_authenticated():
         return f"{alias}.visibility = 'public'", []
     user = current_user()
     if user is not None:
-        return f"({alias}.visibility = 'public' OR {alias}.owner_id = ?)", [user["id"]]
-    return f"({alias}.visibility = 'public' OR {alias}.owner_id IS NULL)", []
+        return (
+            f"({alias}.visibility = 'public' OR {alias}.owner_id = ?)" + hide_sql,
+            [user["id"]] + hide_params,
+        )
+    return (
+        f"({alias}.visibility = 'public' OR {alias}.owner_id IS NULL)" + hide_sql,
+        hide_params,
+    )
 
 
 def can_view_recipe(recipe):
     if not recipe:
+        return False
+    if is_recipe_hidden(recipe.get("id")):
         return False
     if is_admin():
         return True
@@ -800,7 +839,7 @@ def init_db():
             avatar TEXT DEFAULT '',
             role TEXT DEFAULT 'user',
             is_active INTEGER DEFAULT 1,
-            default_visibility TEXT DEFAULT 'private',
+            default_visibility TEXT DEFAULT 'shared',
             token_version INTEGER DEFAULT 0,
             created_at TEXT DEFAULT (datetime('now')),
             last_login_at TEXT
@@ -852,6 +891,16 @@ def init_db():
             visibility TEXT DEFAULT 'public',
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+        );
+
+        -- Per-viewer removals: deleting a shared recipe hides it only for the
+        -- person who deleted it; the recipe stays for everyone else.
+        CREATE TABLE IF NOT EXISTS recipe_hides (
+            recipe_id INTEGER NOT NULL,
+            viewer_key TEXT NOT NULL,
+            hidden_at TEXT DEFAULT (datetime('now')),
+            PRIMARY KEY (recipe_id, viewer_key),
+            FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
         );
 
         CREATE TABLE IF NOT EXISTS ingredients (
@@ -945,7 +994,23 @@ def init_db():
     ucols = [r[1] for r in db.execute("PRAGMA table_info(users)").fetchall()]
     if "default_visibility" not in ucols:
         db.execute(
-            "ALTER TABLE users ADD COLUMN default_visibility TEXT DEFAULT 'private'"
+            "ALTER TABLE users ADD COLUMN default_visibility TEXT DEFAULT 'shared'"
+        )
+    # One-time migration: the site default moved from private to shared.
+    # Accounts still carrying the old default are switched once; any choice
+    # made after this migration is preserved.
+    mig = db.execute(
+        "SELECT value FROM app_settings WHERE key = 'default_visibility_shared_migrated'"
+    ).fetchone()
+    if mig is None:
+        db.execute(
+            "UPDATE users SET default_visibility = 'shared'"
+            " WHERE default_visibility IS NULL OR default_visibility = ''"
+            " OR default_visibility = 'private'"
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value)"
+            " VALUES ('default_visibility_shared_migrated', '1')"
         )
 
     # Migration: add photo column to recipes on existing databases.
@@ -1037,6 +1102,7 @@ def init_db():
         """
         CREATE INDEX IF NOT EXISTS idx_recipes_owner ON recipes(owner_id);
         CREATE INDEX IF NOT EXISTS idx_recipes_visibility ON recipes(visibility);
+        CREATE INDEX IF NOT EXISTS idx_recipe_hides_viewer ON recipe_hides(viewer_key);
         CREATE INDEX IF NOT EXISTS idx_shopping_user ON shopping_items(user_id);
         CREATE INDEX IF NOT EXISTS idx_meals_user ON meals(user_id);
         CREATE INDEX IF NOT EXISTS idx_history_user ON shopping_history(user_id);
@@ -2877,11 +2943,27 @@ def recipe_delete(recipe_id):
         return render_template("404.html"), 404
     if not can_edit_recipe(row):
         abort(403)
-    db = get_db()
-    db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
-    db.commit()
-    if row.get("image"):
-        remove_stored_image(row["image"])
+    key = recipe_viewer_key()
+    if key is not None:
+        db = get_db()
+        owner = data_owner_id()
+        # Deleting only removes the recipe from *this* viewer's recipe box.
+        # The recipe and its photo stay intact for everyone else who can see it.
+        db.execute(
+            "INSERT OR IGNORE INTO recipe_hides (recipe_id, viewer_key) VALUES (?, ?)",
+            (recipe_id, key),
+        )
+        # The viewer's own meal-plan/shopping links become standalone items.
+        db.execute(
+            "UPDATE meals SET recipe_id = NULL WHERE recipe_id = ? AND user_id IS ?",
+            (recipe_id, owner),
+        )
+        db.execute(
+            "UPDATE shopping_items SET source_recipe_id = NULL"
+            " WHERE source_recipe_id = ? AND user_id IS ?",
+            (recipe_id, owner),
+        )
+        db.commit()
     return redirect(url_for("index"))
 
 
@@ -4119,6 +4201,14 @@ def api_admin_recipes():
     if guard:
         return guard
     db = get_db()
+    key = recipe_viewer_key()
+    where, params = "", []
+    if key is not None:
+        where = (
+            " WHERE NOT EXISTS (SELECT 1 FROM recipe_hides rh"
+            " WHERE rh.recipe_id = r.id AND rh.viewer_key = ?)"
+        )
+        params.append(key)
     rows = [dict(r) for r in db.execute(
         "SELECT r.id, r.title, r.visibility, r.owner_id, r.created_at,"
         " u.email AS owner_email, u.name AS owner_name,"
@@ -4127,7 +4217,9 @@ def api_admin_recipes():
         " AS ingredient_count"
         " FROM recipes r LEFT JOIN users u ON u.id = r.owner_id"
         " LEFT JOIN categories c ON c.id = r.category_id"
-        " ORDER BY r.created_at DESC, r.id DESC"
+        + where +
+        " ORDER BY r.created_at DESC, r.id DESC",
+        params,
     ).fetchall()]
     stats = {
         "recipes": len(rows),
@@ -4269,6 +4361,7 @@ def api_admin_user_action(user_id):
         db.execute("DELETE FROM shopping_history WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM content_reports WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM recipe_hides WHERE viewer_key = ?", (f"user:{user_id}",))
         db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     elif action == "reset_link":
         token = _create_password_reset(db, user_id)
@@ -4375,7 +4468,7 @@ def fmt_qty(value):
 @app.context_processor
 def inject_globals():
     user = current_user()
-    return {"app_version": "1.17.2", "categories": fetch_categories(),
+    return {"app_version": "1.17.3", "categories": fetch_categories(),
             "donate_url": donate_link(),
             "auth_enabled": bool(APP_PASSWORD),
             "current_user": user,

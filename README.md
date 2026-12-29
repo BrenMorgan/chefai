@@ -20,7 +20,7 @@ installable on Android as a PWA. Python + Flask + SQLite, no external databases.
 - **URL import**: paste a recipe link on the Add page to auto-fill title, ingredients (with their section headings), times, method, notes, and photo (falls back to a generic dish image). Imperial measures are converted to metric (lb/oz → g/kg, pints/quarts/gallons → ml/l) automatically — but tablespoons, teaspoons and cups are kept exactly as written, because "2 tbsp" is more use in a shop than "30 ml".
 - **Shared password**: set `RECIPES_PASSWORD` and every page/API requires sign-in (long-lived cookie per device)
 - **Print**: a 🖨 Print button on each recipe and on the shopping list produces a tidy light-themed page headed with the app logo and "Chefai"
-- Dark orange theme to match the desktop; responsive for phones
+- Dark purple-accented theme by default (orange, blue, green and rose selectable in Settings); responsive for phones
 
 ## Run locally (this PC, quick test)
 

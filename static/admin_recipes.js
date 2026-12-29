@@ -121,10 +121,10 @@
         flash('Sharing updated.');
         load();
       } else if (act === 'delete_recipe') {
-        if (!confirm('Delete this recipe? This cannot be undone.')) return;
+        if (!confirm('Remove this recipe from your view? Other users who can see it will keep their copy.')) return;
         const res = await fetch(`/recipe/${id}/delete`, { method: 'POST', redirect: 'manual' });
         if (res.type !== 'opaqueredirect' && !res.ok) throw new Error('Could not delete recipe');
-        flash('Recipe deleted.');
+        flash('Recipe removed from your view.');
         load();
       }
     } catch (err) { flash(String(err.message || err), 'error'); }

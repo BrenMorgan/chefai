@@ -1205,13 +1205,14 @@ def _new_recipe(client, title, visibility="private", ingredients=None):
         "cook_time": "10",
         "instructions": "Cook it.",
         "notes": "",
-        "visibility": visibility,
         "ingredient_name": ingredients,
         "ingredient_qty": ["1"] * len(ingredients),
         "ingredient_unit": ["g"] * len(ingredients),
         "ingredient_optional": [""] * len(ingredients),
         "ingredient_section": [""] * len(ingredients),
     }
+    if visibility is not None:
+        data["visibility"] = visibility
     r = client.post("/recipe/new", data=data, content_type="multipart/form-data")
     assert r.status_code == 302
     return int(r.headers["Location"].rsplit("/", 1)[-1])
@@ -1261,11 +1262,71 @@ def test_register_login_and_private_recipe_isolation(client):
     assert title not in other_titles
 
 
-def test_notifications_new_recipe_defaults_private_for_accounts(client):
+def test_new_recipe_defaults_shared_for_accounts(client):
     _register(client, "carol@example.com", name="Carol")
-    rid = _new_recipe(client, "Carol Default Dish")  # visibility omitted
+    assert appmod.default_visibility_setting() == "shared"
+    rid = _new_recipe(client, "Carol Default Dish", visibility=None)
     rec = appmod.get_recipe(rid)
-    assert rec["visibility"] == "private"
+    assert rec["visibility"] == "public"
+
+
+def test_deleting_shared_recipe_only_hides_it_for_deleter(client):
+    import sqlite3
+
+    alice = client
+    _register(alice, "del-alice@example.com", name="Del Alice")
+    bob = appmod.app.test_client()
+    _register(bob, "del-bob@example.com", name="Del Bob")
+    rid = _new_recipe(alice, "Shared Delete Stew", visibility="public")
+    assert bob.get(f"/recipe/{rid}").status_code == 200
+
+    # Someone else can't remove Alice's recipe from her box.
+    assert bob.post(f"/recipe/{rid}/delete").status_code == 403
+
+    # Alice deletes it: gone for Alice, still there for Bob and the household.
+    assert alice.post(f"/recipe/{rid}/delete").status_code == 302
+    alice_titles = [r["title"] for r in alice.get("/api/recipes").get_json()]
+    assert "Shared Delete Stew" not in alice_titles
+    assert alice.get(f"/recipe/{rid}").status_code == 404
+    assert "Shared Delete Stew" in [r["title"] for r in bob.get("/api/recipes").get_json()]
+    assert bob.get(f"/recipe/{rid}").status_code == 200
+    legacy = appmod.app.test_client()
+    login(legacy)
+    assert "Shared Delete Stew" in [r["title"] for r in legacy.get("/api/recipes").get_json()]
+    assert legacy.get(f"/recipe/{rid}").status_code == 200
+
+    # An admin deleting it only removes it from their own view too.
+    assert legacy.post(f"/recipe/{rid}/delete").status_code == 302
+    assert legacy.get(f"/recipe/{rid}").status_code == 404
+    assert "Shared Delete Stew" not in [
+        r["title"] for r in legacy.get("/api/admin/recipes").get_json()["recipes"]
+    ]
+    assert bob.get(f"/recipe/{rid}").status_code == 200
+
+    # The recipe itself (and its ingredients) are not destroyed.
+    assert appmod.get_recipe(rid) is not None
+    cn = sqlite3.connect(appmod.DB_PATH)
+    assert cn.execute("SELECT COUNT(*) FROM recipes WHERE id = ?", (rid,)).fetchone()[0] == 1
+    cn.close()
+
+
+def test_purple_is_default_theme():
+    import sqlite3
+    root = Path(__file__).resolve().parent.parent
+    css = (root / "static" / "style.css").read_text()
+    assert "--accent: #9b6ae9;" in css
+    assert "--bg-tint: #231a2e;" in css
+    app_js = (root / "static" / "app.js").read_text()
+    assert "theme: 'purple'" in app_js
+    settings_js = (root / "static" / "settings.js").read_text()
+    assert "theme: 'purple'" in settings_js
+    # Every alternate theme is still present so Settings can switch.
+    for name in ("orange", "blue", "green", "purple", "rose"):
+        assert f"{name}:" in app_js
+    cn = sqlite3.connect(appmod.DB_PATH)
+    defaults = {r[1]: r[4] for r in cn.execute("PRAGMA table_info(users)")}
+    cn.close()
+    assert defaults["default_visibility"] == "'shared'"
 
 
 def test_shopping_meals_history_are_per_user(client):
@@ -1465,8 +1526,8 @@ def test_recipe_name_sort_ignores_symbols_and_numbers(client):
 def test_default_visibility_setting_private_shared_and_ask(client):
     _register(client, "vis-pref@example.com", name="Vis Pref")
     assert client.get("/settings").status_code == 200
-    # Registered accounts default to private.
-    assert appmod.default_visibility_setting() == "private"
+    # Registered accounts default to shared.
+    assert appmod.default_visibility_setting() == "shared"
 
     r = client.post("/api/settings/default-visibility", json={"value": "shared"})
     assert r.status_code == 200 and r.get_json()["default_visibility"] == "shared"

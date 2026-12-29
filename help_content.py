@@ -67,7 +67,9 @@ HELP_TOPICS = [
             "then tap “Add all to shopping list” — only highlighted ingredients are "
             "added. “📅 Add to meal plan” puts the recipe in your planner. “🖨 Print” "
             "prints a clean version. Owners (and admins) see Share/Make private, "
-            "Edit and Delete. Other people's recipes have “🚩 Report issue” instead."
+            "Edit and Delete. Deleting only removes the recipe from your own recipe "
+            "box — other people who can see it keep their copy. Other people's "
+            "recipes have “🚩 Report issue” instead."
         ),
     },
     {
@@ -79,10 +81,10 @@ HELP_TOPICS = [
         "body": (
             "Public recipes appear in the shared cookbook for everyone signed in "
             "(and preview on the landing page). Private recipes are visible only to "
-            "their owner and admins. Recipes added from a registered account start "
-            "private; you can switch them on the recipe form, with the button on the "
-            "recipe page, or in Settings → Sharing & privacy. Recipes added with the "
-            "shared household password default to public. Your shopping list, meal "
+            "their owner and admins. New recipes are shared to the global cookbook "
+            "by default; you can switch an individual recipe to private on the "
+            "recipe form or with the button on the recipe page, and change your "
+            "default in Settings → Sharing & privacy. Your shopping list, meal "
             "plan, history and settings are always personal to your account."
         ),
     },
@@ -200,9 +202,10 @@ HELP_TOPICS = [
         "pages": ["/settings"],
         "body": (
             "Settings → measurement units, theme colour and currency apply to this "
-            "device only. Settings → Sharing & privacy lists your recipes with "
-            "Public/Private switches. You can also send a problem report to the "
-            "admin from Settings (or from a recipe you can't edit)."
+            "device only (purple is the default theme, with orange, blue, green and "
+            "rose also available). Settings → Sharing & privacy lists your recipes "
+            "with Public/Private switches. You can also send a problem report to "
+            "the admin from Settings (or from a recipe you can't edit)."
         ),
     },
     {
@@ -216,7 +219,7 @@ HELP_TOPICS = [
             "Admins open Admin from the ☰ menu. There you can see stats, enable or "
             "disable users, make or remove admins, generate a 1-hour password reset "
             "link, delete users, resolve or delete reports, switch recipes between "
-            "public and private, delete recipes, and change site settings (public "
+            "public and private, hide recipes from your own view, and change site settings (public "
             "URL, registration, Google sign-in, reset email, help assistant). The "
             "shared household password signs in as an admin."
         ),

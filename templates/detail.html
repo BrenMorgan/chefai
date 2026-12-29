@@ -126,7 +126,7 @@
     if (f) {
       f.addEventListener('submit', (e) => {
         e.preventDefault();
-        modalConfirm('Delete ' + {{ recipe.title|tojson }} + '? This cannot be undone.', (yes) => {
+        modalConfirm('Remove ' + {{ recipe.title|tojson }} + ' from your recipe box? Other people who can see it will keep their copy.', (yes) => {
           if (yes) f.submit();
         });
       });

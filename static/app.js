@@ -43,9 +43,9 @@ function post(url, data) {
 }
 
 /* Per-device settings (localStorage): measurement system, theme colour, currency.
-   Defaults match the "as shipped" behaviour: metric, orange, NZD. */
+   Defaults match the "as shipped" behaviour: metric, purple, NZD. */
 const SHOP_SETTINGS_KEY = 'shop_settings';
-const SHOP_SETTINGS_DEFAULT = { units: 'metric', theme: 'orange', currency: 'NZD' };
+const SHOP_SETTINGS_DEFAULT = { units: 'metric', theme: 'purple', currency: 'NZD' };
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SHOP_SETTINGS_KEY));
@@ -61,7 +61,7 @@ const SHOP_THEMES = {
   rose: ['#e95a8d', '233, 90, 141', '#f29ac0', '242, 154, 192', '#2e1a24'],
 };
 function applyShopTheme(theme) {
-  const t = SHOP_THEMES[theme] || SHOP_THEMES.orange;
+  const t = SHOP_THEMES[theme] || SHOP_THEMES.purple;
   const r = document.documentElement;
   r.style.setProperty('--accent', t[0]);
   r.style.setProperty('--accent-rgb', t[1]);
