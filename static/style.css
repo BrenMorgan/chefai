@@ -1316,7 +1316,7 @@ textarea { resize: vertical; min-height: 140px; }
 .landing-cta { display: flex; flex-wrap: wrap; gap: 10px; }
 .landing-btn { padding: 13px 22px; font-size: 1rem; font-weight: 700; }
 .landing-note { color: var(--text-dim); font-size: .88rem; margin-top: 14px; }
-.landing-hero-art { position: relative; min-height: 300px; display: flex; flex-direction: column; gap: 12px; justify-content: center; }
+.landing-hero-art { position: relative; min-height: 300px; display: flex; flex-direction: column; gap: 12px; justify-content: center; transform: translateY(-16px); }
 .landing-mascot {
   width: 152px; height: 152px; margin: 0 auto 4px; padding: 5px;
   border-radius: 50%;
