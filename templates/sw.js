@@ -1,5 +1,5 @@
-const CACHE = 'recipe-box-v105';
-const CORE = ['/static/style.css', '/static/app.js', '/static/scan.js', '/static/help.js', '/static/barcode.js', '/static/img/chefai-chef.jpg'];
+const CACHE = 'recipe-box-v106';
+const CORE = ['/static/style.css', '/static/app.js', '/static/scan.js', '/static/help.js', '/static/barcode.js', '/static/img/chefai-chef.jpg', '/static/img/chefai-logo.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

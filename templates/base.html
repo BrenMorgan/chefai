@@ -7,10 +7,9 @@
   <meta name="description" content="Your personal recipe collection and shopping list.">
   <title>{% block title %}Recipes{% endblock %} · Chefai</title>
   <link rel="manifest" href="{{ url_for('manifest') }}?v={{ app_version }}">
-  <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAEh0lEQVR4nO3dUW7UShCG0QliDVkMbAdWxXpYDN4EKA9ICIjimdjtqvrPeeRK3PS4vm6PkwxPP758+nmDUB+u/gLgSgIgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCYAogmAaAIgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCYAogmAaAIgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCYAogmAaB+v/gIqef72/Z8/275+vnU3dV1HePLPpL4+JNNtInALlDr8yev+k/cARBMA0QRANAEQTQBEEwDRBEA03wke/E0jz/nf5gQgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCYAogmAaAIgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCYAogmAaAIgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCYAogmAaAIgmgCIJgCiCYBoAiCaAIgmAKIJgGgCIJoAiCaA2+22ff38rv9e1dR1HUkAbwxD9yGZuq6jPP348unnYX8bNOMEINrHW1HP375f/SVwoKq3XE4AopUNoOqOwaxrWTYAWEEARCsdQOWjkxnXsHQAcDYBEK18ANWPUHpfu/IBQOR3ghN3Rt/9Xq/ND8N1H457bwfS1nsVt0BFh6HLAHUngJO9Z5BFcL42AXQchiO+5tR1r9ImgOQh6DRQ3XgKdII9A/v3m9w9v7/b/Y1xRa1OgAk74csQ/2+QX/vzbrZm16hVAN3tGfAJEXQigEY7YLfdtYN2AXQdgnt29q6nwNbw2rQLAI4kAKK1DKDjUTvd1vSatAxg+oB0HaaO2gZQdUjOfANb9c3xVvRajA6goz2D0nmYOvKjEIv9HvB7fxSC8F+ISb8tSFnnam6BTnLkwFYd/gkEcKIjBtfwn6t9ANWP4PcMcPXh34q/9hEBdPDIIFcf/ik8BVrkz4H2sSh1tH8K9Jsdc61twO3PC7dARBMA0cYEMOVI7mAb9FqPCQAeIQCijQpg0tFc1TbsNR4VANxLAEQbF8C0I7qSbeBrOy4AuIcAiDYygIlH9dW2oa/pyABgLwEQbWwAU4/sK2yDX8uxAUDUL8TAI5wARBMA0QRANJ8Kcccv13d5GjJhDat4E/zgJ0pUG6QJa7hC/C3Qox+nUuljWCas4SqxJ8CRF/+qnXTCGq4WeQIcvfNdsZNOWEMFcQGcdaFXDtCENVQRFwDEBnD2DrdiB52whkpiAlh1YSf8K5HPQRH4RtjOJyLdhmLCGlaIOQHe+ziw02PCCWtYJSKAvTvfWwOyd4DO2GknrKGiiAD22DsYlXfRCWtYTQBEEwDRBEA0ARBNAHc+9aj8dGTCGlaLCOCoR39HPYpMXUNFEQHc47UB6bRrTljDKn4UYuigTFjDCjEnwKoj/cz/z4Q1VBMTwIoLu2JwJqyhkqgA4JYewFk73Mqdc8IaqogL4IwLfcXgTFhDBbEfi3LE05IqQzNhDVeJPAGOGIBKgzNhDVeJPwEmfq7mhDWsIgCixd8CkU0ARBMA0QRANAEQTQBEEwDRBMAt2S/1eU6CdQjJtwAAAABJRU5ErkJggg==">
-  <link rel="shortcut icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
-  <link rel="icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
+  <link rel="shortcut icon" href="{{ url_for('static', filename='icons/chefai-192.png') }}?v={{ app_version }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/chefai-180.png') }}?v={{ app_version }}">
+  <link rel="icon" href="{{ url_for('static', filename='icons/chefai-192.png') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ app_version }}">
   <script>
     (function () {
@@ -37,7 +36,7 @@
 </head>
 <body>
   <div class="print-head" aria-hidden="true">
-    <img class="print-logo" src="{{ url_for('static', filename='icons/cart-192.png') }}" alt="">
+    <img class="print-logo" src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="">
     <div class="print-brand">
       <span class="print-name">Chefai</span>
       <span class="print-sub">{% block print_title %}{% endblock %}</span>
@@ -46,7 +45,7 @@
   </div>
 
   <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark">🛒</span><span>Chefai</span><span class="ver-badge">V {{ app_version }}</span></a>
+    <a class="brand" href="{{ url_for('index') }}" data-link><span class="brand-mark"><img src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="" width="320" height="320"></span><span>Chefai</span><span class="ver-badge">V {{ app_version }}</span></a>
     <button class="btn topmenubtn{% if account and account.avatar %} has-avatar{% endif %}" id="topmenu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Menu" title="Menu">
       <span class="topmenubtn-glyph" aria-hidden="true">&#9776;</span>
       {% if account and account.avatar %}<img class="topmenubtn-avatar" src="{{ account.avatar }}" alt="" referrerpolicy="no-referrer" decoding="async">{% endif %}

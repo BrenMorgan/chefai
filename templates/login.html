@@ -6,13 +6,13 @@
   <meta name="theme-color" content="#17161a">
   <meta name="robots" content="noindex">
   <title>Sign in · Chefai</title>
-  <link rel="icon" href="{{ url_for('static', filename='icons/cart-192.png') }}">
+  <link rel="icon" href="{{ url_for('static', filename='icons/chefai-192.png') }}?v={{ app_version }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ app_version }}">
 </head>
 <body class="login-body">
   <div class="login-card card">
     <a class="login-brand" href="{{ url_for('index') }}">
-      <div class="login-mark">🛒</div>
+      <div class="login-mark"><img src="{{ url_for('static', filename='img/chefai-logo.png') }}?v={{ app_version }}" alt="Chefai logo" width="320" height="320"></div>
       <h1>Chefai</h1>
     </a>
     <p class="login-sub">Sign in to your recipe box.</p>

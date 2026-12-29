@@ -44,6 +44,13 @@ def test_auth_required(client):
     assert "landing-mascot" in html
     assert "chefai-chef.jpg" in html
     assert client.get("/static/img/chefai-chef.jpg").status_code == 200
+    # The chef logo is used for the brand mark, favicon and app icons.
+    assert "chefai-logo.png" in html
+    assert "icons/chefai-192.png" in html
+    assert client.get("/static/img/chefai-logo.png").status_code == 200
+    assert client.get("/static/icons/chefai-192.png").status_code == 200
+    assert client.get("/static/icons/chefai-512.png").status_code == 200
+    assert client.get("/static/icons/chefai-512-maskable.png").status_code == 200
     assert client.get("/api/recipes").status_code == 401
     assert client.get("/settings").status_code == 302
     assert client.get("/static/style.css").status_code == 200
@@ -697,6 +704,8 @@ def test_manifest_declares_share_target(client):
     assert '"share_target"' in body
     assert '"/share"' in body
     assert '"url"' in body
+    assert "/static/icons/chefai-192.png" in body
+    assert "/static/icons/chefai-512-maskable.png" in body
 
 
 def test_share_target_redirects_to_import(client):
