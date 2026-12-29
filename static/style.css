@@ -1286,8 +1286,9 @@ textarea { resize: vertical; min-height: 140px; }
 .landing-float strong { display: block; }
 .landing-float small { color: var(--text-dim); }
 .landing-float-emoji { font-size: 1.9rem; }
-.landing-float.offset { margin-left: 30px; }
-.landing-float.offset2 { margin-left: 12px; }
+/* Keep the three hero cards equal width — the old staggered offsets made
+   the middle/third cards look narrower and misaligned on desktop. */
+.landing-float.offset, .landing-float.offset2 { margin-left: 0; }
 .landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 10px 0 46px; }
 .landing-feature { padding: 22px; }
 .landing-feature-icon { font-size: 1.8rem; display: block; margin-bottom: 8px; }
