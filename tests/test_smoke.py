@@ -44,12 +44,11 @@ def test_auth_required(client):
     assert "landing-mascot" in html
     assert "chefai-chef.jpg" in html
     assert client.get("/static/img/chefai-chef.jpg").status_code == 200
-    # The brand uses the clean chef-hat emblem and a stronger wordmark;
-    # the chef mascot illustration stays as the hero medallion.
-    assert "chefai-emblem.svg" in html
+    # The brand uses the chef portrait logo and a stronger wordmark.
+    assert "chefai-logo.png" in html
     assert "landing-wordmark" in html
     assert "icons/chefai-192.png" in html
-    assert client.get("/static/img/chefai-emblem.svg").status_code == 200
+    assert client.get("/static/img/chefai-logo.png").status_code == 200
     assert client.get("/static/icons/chefai-192.png").status_code == 200
     assert client.get("/static/icons/chefai-512.png").status_code == 200
     assert client.get("/static/icons/chefai-512-maskable.png").status_code == 200
