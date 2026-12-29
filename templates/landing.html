@@ -56,6 +56,10 @@
         {% endif %}
       </div>
       <div class="landing-hero-art" aria-hidden="true">
+        <div class="landing-mascot">
+          <img src="{{ url_for('static', filename='img/chefai-chef.jpg') }}?v={{ app_version }}"
+               alt="" width="480" height="480" decoding="async">
+        </div>
         <div class="landing-float card">
           <span class="landing-float-emoji">🍝</span>
           <div>
@@ -96,7 +100,7 @@
         <div class="card landing-feature">
           <span class="landing-feature-icon">🔒</span>
           <h2>Private or shared</h2>
-          <p>New recipes are private to your account by default. Share the ones you want with the community cookbook, or keep them just for you.</p>
+          <p>New recipes are shared to the community cookbook by default, or keep any recipe private to just your account.</p>
         </div>
         <div class="card landing-feature">
           <span class="landing-feature-icon">📅</span>

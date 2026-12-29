@@ -40,6 +40,10 @@ def test_auth_required(client):
     assert "https://github.com/BrenMorgan/chefai" in html
     assert "Get started free" not in html
     assert "manifest.webmanifest" in html
+    # The landing hero shows the chef mascot medallion with its face visible.
+    assert "landing-mascot" in html
+    assert "chefai-chef.jpg" in html
+    assert client.get("/static/img/chefai-chef.jpg").status_code == 200
     assert client.get("/api/recipes").status_code == 401
     assert client.get("/settings").status_code == 302
     assert client.get("/static/style.css").status_code == 200
